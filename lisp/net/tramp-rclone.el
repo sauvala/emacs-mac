@@ -57,8 +57,12 @@
 		;; delay visibility of files.  Since we use Tramp's
 		;; internal cache for file attributes, there shouldn't
 		;; be serious performance penalties when set to 0.
+		;; FIXME: This worked until rclone 1.68.2.  Since
+		;; then, rclone could block.
+		;; <https://github.com/rclone/rclone/pull/10390#issuecomment-7156495128>
 		(tramp-mount-args
 		 ("--no-unicode-normalization" "--dir-cache-time" "0s"))
+		(tramp-mount-prefix "/")
 		(tramp-copyto-args nil)
 		(tramp-moveto-args nil)
 		(tramp-about-args ("--full"))
@@ -363,9 +367,11 @@ file names."
 	;; we cache the result.
 	(with-tramp-file-property v localname "remote-file-name"
 	  (tramp-rclone-maybe-open-connection v)
-	  ;; TODO: This shall be handled by `expand-file-name'.
+	  ;; Remove leading "/" from `localname', we're relative to
+	  ;; the mount point.
 	  (setq localname
-		(replace-regexp-in-string (rx bos ".") "" (or localname "")))
+		(replace-regexp-in-string
+		 (rx bos (? ".") "/") "" (or localname "")))
 	  (format "%s%s" (tramp-fuse-mounted-p v) localname)))
     ;; It is a local file name.
     filename))
@@ -413,7 +419,9 @@ connection if a previous connection has died for some reason."
 	  (with-timeout
 	      ((tramp-get-method-parameter
 		vec 'tramp-connection-timeout tramp-connection-timeout)
+	       ;; Unmount in case the mount has appeared meanwhile.
 	       (delete-process p)
+	       (tramp-fuse-unmount vec)
 	       (tramp-error
 		vec 'remote-file-error
 		"Timeout reached mounting %s using %s" host tramp-rclone-method))
