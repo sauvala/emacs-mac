@@ -3596,27 +3596,31 @@ connect_network_socket (Lisp_Object proc, Lisp_Object addrinfos,
 #endif
 	      )
 	    {
-	      struct sockaddr_in sa1;
+	      /* This has to be sockaddr_storage because Winsock errors
+		 if the structure is too small.  */
+	      struct sockaddr_storage sa1;
 	      socklen_t len1 = sizeof (sa1);
 #ifdef AF_INET6
 	      /* The code below assumes the port is at the same offset
 		 and of the same width in both IPv4 and IPv6
 		 structures, but the standards don't guarantee that,
 		 so verify it here.  */
+	      struct sockaddr_in sa4;
 	      struct sockaddr_in6 sa6;
 	      static_assert ((offsetof (struct sockaddr_in, sin_port)
 			      == offsetof (struct sockaddr_in6, sin6_port))
-			     && sizeof (sa1.sin_port) == sizeof (sa6.sin6_port));
+			     && sizeof (sa4.sin_port) == sizeof (sa6.sin6_port));
 #endif
 	      DECLARE_POINTER_ALIAS (psa1, struct sockaddr, &sa1);
 	      if (getsockname (s, psa1, &len1) == 0)
 		{
-		  Lisp_Object service = make_fixnum (ntohs (sa1.sin_port));
+		  DECLARE_POINTER_ALIAS (psin, struct sockaddr_in, &sa1);
+		  Lisp_Object service = make_fixnum (ntohs (psin->sin_port));
 		  contact = plist_put (contact, QCservice, service);
 		  /* Save the port number so that we can stash it in
 		     the process object later.  */
 		  DECLARE_POINTER_ALIAS (psa, struct sockaddr_in, sa);
-		  psa->sin_port = sa1.sin_port;
+		  psa->sin_port = psin->sin_port;
 		}
 	    }
 #endif
@@ -5486,7 +5490,10 @@ wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
 	  {
 	    p = XPROCESS (aproc);
 
-	    if (! wait_proc || p == wait_proc)
+	    if (! wait_proc || p == wait_proc
+		|| ! just_wait_proc ) /* Allow async DNS and TLS
+	       handshakes to proceed when not waiting on only a single
+	       process (Bug#82133).  */
 	      {
 #ifdef HAVE_GETADDRINFO_A
 		/* Check for pending DNS requests. */
@@ -6199,12 +6206,14 @@ wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
 		 entire process, which may not be the right thing; see
 		 w32.c.  Use getpeername instead.  */
 	      {
-		struct sockaddr pname;
+		/* This has to be sockaddr_storage, because Winsock
+		   errors if the buffer is too small.  */
+		struct sockaddr_storage pname;
 		socklen_t pnamelen = sizeof (pname);
-
+		DECLARE_POINTER_ALIAS (ppname, struct sockaddr, &pname);
 		/* If connection failed, getpeername will fail.  */
 		xerrno = 0;
-		if (getpeername (channel, &pname, &pnamelen) < 0)
+		if (getpeername (channel, ppname, &pnamelen) < 0)
 		  {
 		    /* Obtain connect failure code through error slippage.  */
 		    char dummy;
@@ -6557,11 +6566,6 @@ read_and_insert_process_output (struct Lisp_Process *p, char *buf,
 				     &before, &before_byte, &opoint,
 				     &opoint_byte);
 
-  /* Record the current buffer before restoring the process state, so
-     that we restore the saved state to the right buffer (bug#81677).  */
-  specpdl_ref count = SPECPDL_INDEX ();
-  record_unwind_current_buffer ();
-
   /* Adapted from call_process.  */
   prepare_to_modify_buffer (PT, PT, NULL);
 
@@ -6602,7 +6606,6 @@ read_and_insert_process_output (struct Lisp_Process *p, char *buf,
 
   read_process_output_after_insert (p, &old_read_only, old_begv, old_zv,
 				    before, before_byte, opoint, opoint_byte);
-  unbind_to (count, Qnil);
 }
 
 static void
@@ -6703,12 +6706,6 @@ Otherwise it discards the output.  */)
 	text = (STRING_MULTIBYTE (text)
 		? Fstring_as_unibyte (text)
 		: Fstring_to_multibyte (text));
-
-      /* Record the current buffer because insert_from_string_before_markers
-	 may run a user hook that changes it (bug#81677).  */
-      specpdl_ref count = SPECPDL_INDEX ();
-      record_unwind_current_buffer ();
-
       /* Insert before markers in case we are inserting where
 	 the buffer's mark is, and the user's next command is Meta-y.  */
       insert_from_string_before_markers (text, 0, 0,
@@ -6716,7 +6713,6 @@ Otherwise it discards the output.  */)
 
       read_process_output_after_insert (p, &old_read_only, old_begv, old_zv,
 					before, before_byte, opoint, opoint_byte);
-      unbind_to (count, Qnil);
     }
   return Qnil;
 }
