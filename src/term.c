@@ -2509,7 +2509,7 @@ terminal.  */)
   if (t->type == output_termcap)
     {
       t->display_info.tty->TS_enter_overline_mode =
-	(NILP (flag) ? NULL : "\e[53m");
+	(NILP (flag) ? NULL : "\033[53m");
     }
   return Qnil;
 }
@@ -3236,7 +3236,6 @@ tty_menu_make_room (tty_menu *menu)
     {
       ptrdiff_t allocated = menu->allocated;
       menu->text = xpalloc (menu->text, &allocated, 1, -1, sizeof *menu->text);
-      menu->text = xrealloc (menu->text, allocated * sizeof *menu->text);
       menu->submenu = xrealloc (menu->submenu,
 				allocated * sizeof *menu->submenu);
       menu->panenumber = xrealloc (menu->panenumber,
