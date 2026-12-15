@@ -2027,6 +2027,7 @@ a buffer or a string.  But this is deprecated.  */)
       /* Let Faref signal an error if SOURCE is too small.  */
       Lisp_Object send = Faref (source, make_fixnum (2));
       Lisp_Object sbeg = AREF (source, 1);
+      Lisp_Object sbeg0 = sbeg;
       CHECK_BUFFER (AREF (source, 0));
       b = XBUFFER (AREF (source, 0));
       specpdl_ref count = SPECPDL_INDEX ();
@@ -2036,6 +2037,14 @@ a buffer or a string.  But this is deprecated.  */)
       unbind_to (count, Qnil);
       min_b = XFIXNUM (sbeg);
       size_b = XFIXNUM (send) - min_b;
+      if (!EQ (sbeg, sbeg0))
+	{
+	  /* Either SBEG and SEND were positions in the wrong order, or
+	     they were markers.  Make a new vector with two positions in
+	     the right order, since replace_range is not equipped to
+	     handle markers and positions in the wrong order.  */
+	  source = CALLN (Fvector, AREF (source, 0), sbeg, send);
+	}
     }
   eassume (0 <= size_b);
   bool b_empty = size_b == 0;
@@ -2051,7 +2060,7 @@ a buffer or a string.  But this is deprecated.  */)
 	   || EQ (max_secs, make_fixnum (0))
 	   || EQ (max_costs, make_fixnum (0)))
     {
-      replace_range (min_a, min_a + size_a, source, true, false, inh);
+      replace_range (min_a, min_a + size_a, source, true, inh, false);
       return Qt;
     }
 
@@ -2173,7 +2182,7 @@ a buffer or a string.  But this is deprecated.  */)
       Lisp_Object src = CALLN (Fvector, source_buffer,
 			       make_fixnum (BUF_BEGV (b)),
 			       make_fixnum (BUF_ZV (b)));
-      replace_range (min_a, min_a + size_a, src, true, false, inh);
+      replace_range (min_a, min_a + size_a, src, true, inh, false);
       return unbind_to (count, Qnil);
     }
 
@@ -2222,7 +2231,7 @@ a buffer or a string.  But this is deprecated.  */)
           eassert (beg_a < end_a || beg_b < end_b);
           ASET (src, 1, make_fixed_natnum (beg_b));
           ASET (src, 2, make_fixed_natnum (end_b));
-          replace_range (beg_a, end_a, src, true, false, inh);
+          replace_range (beg_a, end_a, src, true, inh, false);
 	}
       --i;
       --j;
@@ -2646,7 +2655,7 @@ It returns the number of characters changed.  */)
 		  update_compositions (pos, pos + 1, CHECK_BORDER);
 
 #ifdef HAVE_TREE_SITTER
-		  /* In the previous branch, replace_range() notifies
+		  /* In the previous branch, replace_range notifies
                      changes to tree-sitter, but in this branch, we
                      modified buffer content manually, so we need to
                      notify tree-sitter manually.  */
@@ -4071,9 +4080,9 @@ styled_format (ptrdiff_t nargs, Lisp_Object *args, bool message)
 		  if (!HAVE_PRINTF_B_CONVERSION_SPECIFIER
 		      && (conversion == 'b' || conversion == 'B'))
 		    {
-		      int bit_width = stdc_bit_width (x);
+		      c_bit_width_t bit_width = stdc_bit_width (x);
 		      char *bits = p + negative;
-		      int nbits = bit_width ? bit_width : prec < 0;
+		      c_bit_width_t nbits = bit_width ? bit_width : prec < 0;
 		      for (int i = 0; i < nbits; i++)
 			bits[i] = ((x >> (nbits - (i + 1))) & 1) + '0';
 		      bits[nbits] = '\0';
@@ -4587,10 +4596,6 @@ ring.  */)
 
   INTERVAL cur_intv, tmp_interval1, tmp_interval2;
   INTERVAL tmp_interval_mid, tmp_interval3;
-  Lisp_Object buf;
-
-  XSETBUFFER (buf, current_buffer);
-  cur_intv = buffer_intervals (current_buffer);
 
   validate_region (&startr1, &endr1);
   validate_region (&startr2, &endr2);
@@ -4665,7 +4670,10 @@ ring.  */)
     }
 
   start2_byte = CHAR_TO_BYTE (start2);
-  end1_byte = CHAR_TO_BYTE (end1);
+  if (end1 == start2)
+    end1_byte = start2_byte;
+  else
+    end1_byte = CHAR_TO_BYTE (end1);
   len1_byte = end1_byte - start1_byte;
   len2_byte = end2_byte - start2_byte;
 
@@ -4717,7 +4725,12 @@ ring.  */)
      and case 1. for the byte-related bits (len1_byte == len2_byte)
      separately. */
 
+  Lisp_Object buf;
+  XSETBUFFER (buf, current_buffer);
+
+  cur_intv = buffer_intervals (current_buffer);
   tmp_interval1 = copy_intervals (cur_intv, start1, len1);
+  cur_intv = buffer_intervals (current_buffer);
   tmp_interval2 = copy_intervals (cur_intv, start2, len2);
 
   len_mid = start2 - end1;
@@ -4749,6 +4762,7 @@ ring.  */)
        position.  */
     {
       record_change (start1, (end2 - start1));
+      cur_intv = buffer_intervals (current_buffer);
       tmp_interval_mid = copy_intervals (cur_intv, end1, len_mid);
       tmp_interval3 = validate_interval_range (buf, &startr1, &endr2, 0);
       if (tmp_interval3)
