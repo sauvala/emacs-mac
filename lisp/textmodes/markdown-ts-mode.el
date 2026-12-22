@@ -2648,31 +2648,44 @@ the width of the list marker if no paragraph is found."
         (- (treesit-node-end marker)
            (treesit-node-start marker))))))
 
+(defun markdown-ts--list-item-paragraph (item pos)
+  "Return the paragraph of list ITEM at or after POS.
+If no paragraph of ITEM ends after POS, return its last one.  Return nil
+if ITEM has no paragraph."
+  (let ((paras (seq-filter (lambda (node)
+                             (equal (treesit-node-type node) "paragraph"))
+                           (treesit-node-children item))))
+    (or (seq-find (lambda (node) (> (treesit-node-end node) pos)) paras)
+        (car (last paras)))))
+
 (defun markdown-ts--fill-list-item (item justify)
-  "Fill the contents of list ITEM, preserving its indentation.
-Narrows to ITEM's own paragraph content (excluding nested lists)
-and sets `fill-prefix' to align continuation lines with the start
-of the item's text.  JUSTIFY is as in `fill-paragraph'."
-  (let* ((fill-prefix (make-string (markdown-ts--list-item-text-column item)
-                                   ?\s))
-         ;; Find the item's own paragraph (first paragraph child).
-         ;; If the item has nested lists, narrow to just the
-         ;; paragraph so we don't merge nested items.
-         (para (treesit-search-subtree item "\\`paragraph\\'" nil nil 1))
-         (beg (treesit-node-start item))
-         (end (if para
-                  (treesit-node-end para)
-                (treesit-node-end item)))
-         ;; Use default paragraph motion inside the narrowed region
-         ;; so that the inner `fill-paragraph' does not re-enter our
-         ;; custom paragraph-finding logic.
-         (fill-forward-paragraph-function #'forward-paragraph))
-    (save-restriction
-      (narrow-to-region beg end)
-      (fill-paragraph justify))
-    ;; Return non-nil to signal that filling has been handled,
-    ;; as per the contract of `fill-paragraph-function'.
-    t))
+  "Fill a paragraph of ITEM, a `list_item' node.
+Choose the first paragraph child of ITEM that ends after point, or the
+last one if point is after all of them, and fill only that paragraph.
+Indent every line after the first with as many spaces as the column
+where the paragraph's text starts.  If ITEM has no paragraphs, do
+nothing.  JUSTIFY is as in `fill-paragraph'.  Return t, so that
+`fill-paragraph' does not do its normal filling."
+  (when-let* ((para (markdown-ts--list-item-paragraph item (point))))
+    (let ((fill-prefix (save-excursion
+                         (goto-char (treesit-node-start para))
+                         (skip-chars-forward " \t")
+                         (make-string (current-column) ?\s)))
+          ;; Use default paragraph motion inside the narrowed region
+          ;; so that the inner `fill-paragraph' does not re-enter our
+          ;; custom paragraph-finding logic.
+          (fill-forward-paragraph-function #'forward-paragraph))
+      (save-restriction
+        ;; Start at the beginning of the line, so that columns are
+        ;; counted from the margin even in nested items.
+        (narrow-to-region (save-excursion
+                            (goto-char (treesit-node-start para))
+                            (pos-bol))
+                          (treesit-node-end para))
+        (fill-paragraph justify))))
+  ;; Return non-nil to signal that filling has been handled,
+  ;; as per the contract of `fill-paragraph-function'.
+  t)
 
 (defun markdown-ts--node-containing (pos type)
   "Return the innermost node matching TYPE that contains POS, or nil.
@@ -2696,7 +2709,7 @@ the item's text starts."
 
 (defun markdown-ts--fill-forward-paragraph (arg)
   "Move forward by ARG paragraphs, respecting Markdown structure.
-List items are treated as individual paragraphs.  Blocks matched
+Each paragraph of a list item is a paragraph on its own.  Blocks matched
 by `markdown-ts--fill-unfillable-block-query' are skipped: both
 forward and backward motion move to the end of the block, so
 `fill-region' sees a zero-length region and leaves the block
@@ -2735,21 +2748,27 @@ unfilled."
          (block
           (goto-char (treesit-node-end (cdr block)))
           (setq moved (1+ moved)))
-         ;; Inside a list item: treat as paragraph boundary.
+         ;; Inside a list item: move over its paragraph at point, so the
+         ;; item's other paragraphs are filled apart.
          (item
-          (let ((target (if (< direction 0)
-                            (treesit-node-start item)
-                          ;; The item node extends over the blank line
-                          ;; separating the list from the block that
-                          ;; follows it; stop after the item's last
-                          ;; non-blank line, or filling deletes that
-                          ;; blank line (bug#81712).
-                          (save-excursion
-                            (goto-char (treesit-node-end item))
-                            (skip-chars-backward
-                             " \t\n" (treesit-node-start item))
-                            (line-beginning-position 2)))))
-            ;; Move to the item boundary only when that makes progress;
+          (let* ((node (or (markdown-ts--list-item-paragraph
+                            item indented-pos)
+                           item))
+                 (target (if (< direction 0)
+                             (save-excursion
+                               (goto-char (treesit-node-start node))
+                               (pos-bol))
+                           ;; The node can extend over the blank line
+                           ;; separating it from the block that follows
+                           ;; it; stop after its last non-blank line, or
+                           ;; filling deletes that blank line
+                           ;; (bug#81712).
+                           (save-excursion
+                             (goto-char (treesit-node-end node))
+                             (skip-chars-backward
+                              " \t\n" (treesit-node-start node))
+                             (line-beginning-position 2)))))
+            ;; Move to the boundary only when that makes progress;
             ;; reporting a move we did not make loops `fill-region'
             ;; forever (bug#81712).
             (if (if (> direction 0) (> target (point)) (< target (point)))
@@ -3336,7 +3355,7 @@ ARGS are captured by `markdown-ts--maybe-run-command-in-code-block'."
             (when (and adj-region-beg adj-region-end)
               (apply #'funcall-interactively command
                      adj-region-beg adj-region-end args)))
-           ((zerop arity)
+           ((eq 0 arity)
             (funcall-interactively command))
            ((eq 1 arity)
             (funcall-interactively command (car args)))
@@ -5583,6 +5602,9 @@ With a prefix argument, it can also install optional parsers"
   (let ((table (make-syntax-table text-mode-syntax-table)))
     ;; Code span delimiter.
     (modify-syntax-entry ?\` "\"" table)
+    ;; Math delimiter, as in $x$: not part of a word, but not paired
+    ;; either, as amounts like $5 use it too.
+    (modify-syntax-entry ?$ "'" table)
     table)
   "Syntax table for `markdown-ts-mode'.")
 
