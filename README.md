@@ -108,7 +108,7 @@ You can specify another build directory for the self-contained app using `--enab
 
 ```bash
 ./autogen.sh
-CFLAGS="-O2 -mcpu=native" ./configure --with-native-compilation --with-tree-sitter  
+CFLAGS="-O2 -mcpu=native" ./configure --with-native-compilation --with-tree-sitter
 ```
 
 ### Build
@@ -176,7 +176,7 @@ Several additional features and fixes have been added on top of upstream `emacs-
 - Normalized the use of `CF|NS_NOESCAPE` to prevent compilation issues and hangs when built with non-system CLANG.  See [this PR](../../pull/76).
 - Handle cropped PDF images correctly.
 - Correctly handle pixel-doubled images during allocation (fix regression from FSF upstream).
-- Fix various compiler warnings related to type casting. 
+- Fix various compiler warnings related to type casting.
 
 ### Nemesis branch additions
 

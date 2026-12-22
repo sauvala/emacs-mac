@@ -48,6 +48,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 enum equal_kind { EQUAL_NO_QUIT, EQUAL_PLAIN, EQUAL_INCLUDING_PROPERTIES };
 static bool internal_equal (Lisp_Object, Lisp_Object,
 			    enum equal_kind, int, Lisp_Object);
+static Lisp_Object internal_nthcdr (Lisp_Object, Lisp_Object, bool);
 static EMACS_UINT sxhash_obj (Lisp_Object, int);
 
 DEFUN ("identity", Fidentity, Sidentity, 1, 1, 0,
@@ -176,73 +177,57 @@ least the number of distinct elements.  */)
   return make_fixnum (len);
 }
 
-static inline
-EMACS_INT length_internal (Lisp_Object sequence, int len)
-{
-  /* If LENGTH is short (arbitrarily chosen cut-off point), use a
-     fast loop that doesn't care about whether SEQUENCE is
-     circular or not. */
-  if (len < 0xffff)
-    while (CONSP (sequence))
-      {
-	if (--len <= 0)
-	  return -1;
-	sequence = XCDR (sequence);
-      }
-  /* Signal an error on circular lists. */
-  else
-    FOR_EACH_TAIL (sequence)
-      if (--len <= 0)
-	return -1;
-  return len;
-}
-
 DEFUN ("length<", Flength_less, Slength_less, 2, 2, 0,
        doc: /* Return non-nil if SEQUENCE is shorter than LENGTH.
-See `length' for allowed values of SEQUENCE and how elements are
-counted.  */)
+Treat a dotted list's length as its cons count, and a cyclic list's
+length as infinite.  See `length' for other allowed values of SEQUENCE.  */)
   (Lisp_Object sequence, Lisp_Object length)
 {
-  CHECK_FIXNUM (length);
-  EMACS_INT len = XFIXNUM (length);
+  CHECK_INTEGER (length);
 
   if (CONSP (sequence))
-    return length_internal (sequence, len) == -1? Qnil: Qt;
-  else
-    return XFIXNUM (Flength (sequence)) < len? Qt: Qnil;
+    {
+      if (FIXNUMP (length) && XFIXNUM (length) <= 0)
+	return Qnil;
+      Lisp_Object n
+	= FIXNUMP (length) ? make_fixnum (XFIXNUM (length) - 1) : length;
+      return CONSP (internal_nthcdr (n, sequence, false)) ? Qnil : Qt;
+    }
+
+  return CALLN (Flss, Flength (sequence), length);
 }
 
 DEFUN ("length>", Flength_greater, Slength_greater, 2, 2, 0,
        doc: /* Return non-nil if SEQUENCE is longer than LENGTH.
-See `length' for allowed values of SEQUENCE and how elements are
-counted.  */)
+Treat a dotted list's length as its cons count, and a cyclic list's
+length as infinite.  See `length' for other allowed values of SEQUENCE.  */)
   (Lisp_Object sequence, Lisp_Object length)
 {
-  CHECK_FIXNUM (length);
-  EMACS_INT len = XFIXNUM (length);
+  CHECK_INTEGER (length);
 
   if (CONSP (sequence))
-    return length_internal (sequence, len + 1) == -1? Qt: Qnil;
-  else
-    return XFIXNUM (Flength (sequence)) > len? Qt: Qnil;
+    return CONSP (internal_nthcdr (length, sequence, false)) ? Qt : Qnil;
+  return CALLN (Fgtr, Flength (sequence), length);
 }
 
 DEFUN ("length=", Flength_equal, Slength_equal, 2, 2, 0,
        doc: /* Return non-nil if SEQUENCE has length equal to LENGTH.
-See `length' for allowed values of SEQUENCE and how elements are
-counted.  */)
+Treat a dotted list's length as its cons count, and a cyclic list's
+length as infinite.  See `length' for other allowed values of SEQUENCE.  */)
   (Lisp_Object sequence, Lisp_Object length)
 {
-  CHECK_FIXNUM (length);
-  EMACS_INT len = XFIXNUM (length);
-
-  if (len < 0)
-    return Qnil;
+  CHECK_INTEGER (length);
 
   if (CONSP (sequence))
-    return length_internal (sequence, len + 1) == 1? Qt: Qnil;
-  else
-    return XFIXNUM (Flength (sequence)) == len? Qt: Qnil;
+    {
+      if (!FIXNUMP (length) || XFIXNUM (length) <= 0)
+	return Qnil;
+      Lisp_Object last = internal_nthcdr (make_fixnum (XFIXNUM (length) - 1),
+					  sequence, false);
+      return CONSP (last) && !CONSP (XCDR (last)) ? Qt : Qnil;
+    }
+
+  return BASE_EQ (Flength (sequence), length) ? Qt : Qnil;
 }
 
 DEFUN ("proper-list-p", Fproper_list_p, Sproper_list_p, 1, 1, 0,
@@ -1755,9 +1740,19 @@ DEFUN ("nthcdr", Fnthcdr, Snthcdr, 2, 2, 0,
        doc: /* Take cdr N times on LIST, return the result.  */)
   (Lisp_Object n, Lisp_Object list)
 {
-  Lisp_Object tail = list;
-
   CHECK_INTEGER (n);
+
+  return internal_nthcdr (n, list, true);
+}
+
+/* Take cdr N times on LIST, returning the result.
+   N must be an integer; treat a negative N as if it were zero.
+   Return nil if this cannot be done, except signal an error if CHECK_DOTTED
+   and if LIST is a too-short dotted list.  */
+static Lisp_Object
+internal_nthcdr (Lisp_Object n, Lisp_Object list, bool check_dotted)
+{
+  Lisp_Object tail = list;
 
   /* A huge but in-range EMACS_INT that can be substituted for a
      positive bignum while counting down.  It does not introduce
@@ -1765,28 +1760,20 @@ DEFUN ("nthcdr", Fnthcdr, Snthcdr, 2, 2, 0,
      and any counting error is fixed up later.  */
   EMACS_INT large_num = EMACS_INT_MAX;
 
-  EMACS_INT num;
-  if (FIXNUMP (n))
-    {
-      num = XFIXNUM (n);
+  EMACS_INT num = (FIXNUMP (n) ? XFIXNUM (n)
+		   : mpz_sgn (*xbignum_val (n)) < 0 ? 0 : large_num);
 
-      /* Speed up small lists by omitting circularity and quit checking.  */
-      if (num <= SMALL_LIST_LEN_MAX)
-	{
-	  for (; 0 < num; num--, tail = XCDR (tail))
-	    if (! CONSP (tail))
-	      {
-		CHECK_LIST_END (tail, list);
-		return Qnil;
-	      }
-	  return tail;
-	}
-    }
-  else
+  /* Speed up for small NUM by omitting circularity and quit checking.  */
+  if (num <= SMALL_LIST_LEN_MAX)
     {
-      if (mpz_sgn (*xbignum_val (n)) < 0)
-	return tail;
-      num = large_num;
+      for (; 0 < num; num--, tail = XCDR (tail))
+	if (! CONSP (tail))
+	  {
+	    if (check_dotted)
+	      CHECK_LIST_END (tail, list);
+	    return Qnil;
+	  }
+      return tail;
     }
 
   EMACS_INT tortoise_num = num;
@@ -1808,7 +1795,8 @@ DEFUN ("nthcdr", Fnthcdr, Snthcdr, 2, 2, 0,
   tail = saved_tail;
   if (! CONSP (tail))
     {
-      CHECK_LIST_END (tail, list);
+      if (check_dotted)
+	CHECK_LIST_END (tail, list);
       return Qnil;
     }
 
@@ -2150,6 +2138,10 @@ by altering the list structure.
 
 If SEQ is not a list, deletion is never performed destructively;
 instead this function creates and returns a new vector or string.
+
+Also, when SEQ is a list and the function removes elements only
+at the very beginning of that list, the original list is not modified;
+instead the function returns the remaining tail of the original list.
 
 Write `(setq foo (delete element foo))' to be sure of correctly
 changing the value of a sequence `foo'.  See also `remove', which
@@ -4843,19 +4835,34 @@ allocate_hash_table (void)
 }
 
 /* Compute the size of the index (as log2) from the table capacity.  */
-static int
-compute_hash_index_bits (unsigned long long int size)
+static c_bit_width_t
+compute_hash_index_bits (EMACS_UINT size)
 {
-  /* An upper bound on the size of a hash table index.  */
-  hash_idx_t upper_bound = min (MOST_POSITIVE_FIXNUM,
-				min (HASH_IDX_MAX,
-				     (PTRDIFF_MAX
-				      / max (sizeof (hash_idx_t),
-					     2 * sizeof (Lisp_Object)))));
+  /* Check the safety of passing nonnegative ptrdiff_t values to this function,
+     which takes an EMACS_UINT arg both because EMACS_INT args are also passed
+     and because it uses stdc_bit_width which requires an unsigned arg.  */
+  static_assert (PTRDIFF_MAX <= TYPE_MAXIMUM (EMACS_UINT));
 
-      /* Use next higher power of 2.  This works even for size=0.  */
-  int bits = elogb (size) + 1;
-  if (! (bits < UINTMAX_WIDTH && (uintmax_t) {1} << bits <= upper_bound))
+  struct Lisp_Hash_Table h;  /* Dummy for upper_bound calculation.  */
+
+  /* An upper bound on subscripts of a hash table index.  */
+  EMACS_UINT upper_bound
+    = min (min (/* Hash table index subscripts are of type hash_idx_t.  */
+		HASH_IDX_MAX,
+		/* hash-table-count returns a fixnum.  */
+		MOST_POSITIVE_FIXNUM),
+	   (/* Vector sizes fit into both ptrdiff_t and size_t.  */
+	    (max (PTRDIFF_MAX, SIZE_MAX)
+	     / max (max (sizeof h.hash, sizeof h.index),
+		    max (sizeof h.next, 2 * sizeof h.key_and_value)))
+	    - 1));
+
+  /* Use next higher power of 2.  This works even for size=0.  */
+  c_bit_width_t bits = stdc_bit_width (size);
+  c_bit_width_t bits_max = min (C_BIT_WIDTH_MAX,
+				/* Maximum value suitable for upper_bound.  */
+				stdc_bit_width (upper_bound + 1));
+  if (bits_max < bits)
     error ("Hash table too large");
   return bits;
 }
@@ -4881,7 +4888,7 @@ make_hash_table (const struct hash_table_test *test, EMACS_INT size,
 {
   eassert (SYMBOLP (test->name));
   eassert (0 <= size && size <= MOST_POSITIVE_FIXNUM);
-  int index_bits = compute_hash_index_bits (size);
+  c_bit_width_t index_bits = compute_hash_index_bits (size);
   struct Lisp_Hash_Table *h = allocate_hash_table ();
 
   h->test = test;
@@ -5008,7 +5015,7 @@ maybe_resize_hash_table (struct Lisp_Hash_Table *h)
 	memcpy (hash, h->hash, old_size * sizeof *hash);
 
       ptrdiff_t old_index_size = hash_table_index_size (h);
-      ptrdiff_t index_bits = compute_hash_index_bits (new_size);
+      c_bit_width_t index_bits = compute_hash_index_bits (new_size);
       ptrdiff_t index_size = (ptrdiff_t) {1} << index_bits;
       hash_idx_t *index = hash_table_alloc_bytes (index_size * sizeof *index);
       for (ptrdiff_t i = 0; i < index_size; i++)
@@ -5080,7 +5087,7 @@ hash_table_thaw (Lisp_Object hash_table)
     }
   else
     {
-      ptrdiff_t index_bits = compute_hash_index_bits (size);
+      c_bit_width_t index_bits = compute_hash_index_bits (size);
       h->index_bits = index_bits;
 
       h->hash = hash_table_alloc_bytes (size * sizeof *h->hash);
