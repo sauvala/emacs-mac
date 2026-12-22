@@ -276,6 +276,9 @@
                  (lambda (&optional _force)
                    (setq redisplayed t)
                    t)))
+        ;; Installing the mocks can natively compile trampolines, which
+        ;; may itself call the mocked `float-time'.
+        (setq time-checks 0)
         (jit-lock-deferred-fontify)
         (should-not redisplayed)
         (should (memq (current-buffer) jit-lock-defer-buffers))
@@ -353,6 +356,9 @@
                     ((symbol-function 'buffer-list)
                      (lambda (&optional _frame)
                        (list buffer-a buffer-b))))
+            ;; Installing the mocks can natively compile trampolines, which
+            ;; may itself call the mocked `float-time'.
+            (setq time-checks 0)
             (jit-lock-context-fontify))
           (with-current-buffer buffer-a
             (should (= jit-lock-context-unfontify-pos (point-max)))
