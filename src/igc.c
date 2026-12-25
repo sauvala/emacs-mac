@@ -2884,6 +2884,8 @@ fix_window (mps_ss_t ss, struct window *w)
   MPS_SCAN_BEGIN (ss)
   {
     IGC_FIX_CALL_FN (ss, w, fix_vectorlike);
+    /* Fork-local, see struct window.  */
+    IGC_FIX12_PVEC (ss, &w->wrap_cache.buffer);
 #if 0
     if (w->current_matrix && !w->current_matrix->pool)
       IGC_FIX_CALL (ss, fix_glyph_matrix (ss, w->current_matrix));

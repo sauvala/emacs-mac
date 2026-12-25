@@ -3854,11 +3854,17 @@ dump_cold_buffer (struct dump_context *ctx, Lisp_Object data)
       rope_get_text_emacs (BEG_BYTE, text_bytes, linear);
       current_buffer = old;
       linear[text_bytes] = 0;
+# ifdef HAVE_MPS
+      dump_igc_start_obj (ctx, IGC_OBJ_DUMPED_BUFFER_TEXT, linear);
+# endif
       dump_remember_fixup_ptr_raw
 	(ctx,
 	 buffer_offset, offsetof (struct buffer, own_text.beg),
 	 ctx->offset);
       dump_write (ctx, linear, ptrdiff_t_to_dump_off (nbytes));
+# ifdef HAVE_MPS
+      dump_igc_finish_obj (ctx);
+# endif
       xfree (linear);
       return;
     }

@@ -30,6 +30,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #ifdef USE_ROPE
 #include "ropebuf.h"
 #endif
+#ifdef HAVE_MPS
+#include "igc.h"
+#endif
 #include "syntax.h"
 #include "charset.h"
 #include "region-cache.h"
@@ -3801,6 +3804,12 @@ syms_of_search (void)
 
   re_match_object = Qnil;
   staticpro (&re_match_object);
+
+#if defined USE_ROPE && defined HAVE_MPS
+  /* The cache compares this address, so it must follow the buffer when
+     the collector moves it.  */
+  igc_root_create_exact_ptr (&linearize_cache_owner);
+#endif
 
   DEFVAR_LISP ("search-spaces-regexp", Vsearch_spaces_regexp,
       doc: /* Regexp to substitute for bunches of spaces in regexp search.
