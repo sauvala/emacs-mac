@@ -122,8 +122,8 @@ static Lisp_Object Vtemp_file_name_pattern;
    Emacs integers.  It's safe to use static variables here, as the
    code is never invoked reentrantly.  */
 
-/* If nonzero, a process-ID that has not been reaped.  */
-static pid_t synch_process_pid;
+/* If nonzero, a process-ID that has not been reaped.  Fork-local: this
+   is synch_process_pid in thread.h, one per thread.  */
 
 /* If a string, the name of a temp file that has not been removed.  */
 #ifdef MSDOS
@@ -798,6 +798,7 @@ call_process (ptrdiff_t nargs, Lisp_Object *args, int filefd,
 	  nread = carryover;
 	  while (nread < bufsize - 1024)
 	    {
+	      thread_yield_wait_readable (fd0);
 	      int this_read = emacs_read_quit (fd0, buf + nread,
 					       bufsize - nread);
 
@@ -934,6 +935,7 @@ call_process (ptrdiff_t nargs, Lisp_Object *args, int filefd,
   bool wait_ok = true;
 #ifndef MSDOS
   /* Wait for it to terminate, unless it already has.  */
+  thread_yield_wait_child (pid);
   wait_ok = wait_for_termination (pid, &status, fd0 < 0);
 #endif
 

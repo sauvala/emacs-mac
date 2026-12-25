@@ -3915,6 +3915,25 @@ maybe_quit (void)
     probably_quit ();
 }
 
+/* Fork-local, in thread_yield.c.  Like maybe_quit, but also let the
+   main thread run if it waits for a preemptible thread.  Use this only
+   where the caller is about to run arbitrary Lisp.  */
+
+#ifdef THREADS_ENABLED
+extern int thread_main_wants_lock;
+extern void thread_yield_give_way (void);
+#endif
+
+INLINE void
+maybe_quit_or_yield (void)
+{
+  maybe_quit ();
+#ifdef THREADS_ENABLED
+  if (__atomic_load_n (&thread_main_wants_lock, __ATOMIC_RELAXED))
+    thread_yield_give_way ();
+#endif
+}
+
 /* Process a quit rarely, based on a counter COUNT, for efficiency.
    "Rarely" means once per USHRT_MAX + 1 times; this is somewhat
    arbitrary, but efficient.  */

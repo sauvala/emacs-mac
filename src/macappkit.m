@@ -18308,7 +18308,11 @@ mac_loop_try_global_lock (void)
       if (thread_try_acquire_global_lock () == 0)
 	return true;
       if (!__atomic_load_n (&mac_loop_lisp_waiting_p, __ATOMIC_ACQUIRE)
-	  || generation == failed_generation)
+	  || generation == failed_generation
+	  /* A preemptible thread gives way to the main Lisp thread, not
+	     to this one.  The caller defers its work and wakes the
+	     main Lisp thread, which then does it.  */
+	  || thread_yield_holder_preemptible_p ())
 	return false;
       double now = mac_system_uptime ();
       if (start == 0)

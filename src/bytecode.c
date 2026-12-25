@@ -778,7 +778,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 		  }
 	      }
 #endif
-	    maybe_quit ();
+	    maybe_quit_or_yield ();
 
 	    if (++lisp_eval_depth > max_lisp_eval_depth)
 	      {
@@ -863,7 +863,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	      {
 		quitcounter = 1;
 		maybe_gc ();
-		maybe_quit ();
+		maybe_quit_or_yield ();
 	      }
 	    pc = new_pc;
 	    NEXT;

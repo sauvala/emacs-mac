@@ -1,0 +1,88 @@
+# Background Lisp threads
+
+Reference for `src/thread_yield.c` and its hooks.  This is fork-local.
+
+## Problem and approach
+
+Lisp threads share one global lock.  In GNU Emacs a thread keeps the lock
+until it waits for something, so a thread that computes blocks the command
+loop just as a command does.
+
+A *preemptible* thread gives the lock to the main thread as soon as the main
+thread asks for it, at the next Lisp function call or loop iteration.  Nothing
+runs in parallel: the point is that long work no longer delays input and
+redisplay.  Other threads keep the cooperative behavior.
+
+```elisp
+(let ((thread (make-thread #'my-long-job "my-job")))
+  (thread-set-preemptible thread t))
+```
+
+| Function or variable | Purpose |
+|---|---|
+| `thread-set-preemptible` | Turn preemption of a thread on or off |
+| `thread-preemptible-p` | Query it |
+| `inhibit-thread-preemption` | Bind to t around a short critical section |
+
+`call-process` in a preemptible thread releases the lock while it waits for
+output and for the program to exit, and `thread-signal` can end that wait.
+`call-process` in the main thread blocks as before.
+
+## Rules for code in a preemptible thread
+
+The main thread can run between any two function calls.
+
+- **Work in buffers of your own.**  Copy the text you need, and note
+  `buffer-chars-modified-tick`.  Apply the result to the user's buffer inside
+  `inhibit-thread-preemption`, and only if the tick is unchanged.  The user
+  can edit or kill the buffer at any moment.
+- **Do not narrow, or move point in, a buffer that the user can see.**  Point
+  and narrowing belong to the buffer, so the main thread sees them.
+- **Do not change the selected window or frame.**  They are global.
+- Dynamic bindings, match data and the current buffer are per thread.
+
+## What still blocks
+
+- One long primitive: a slow regexp search, `json-parse-string` on megabytes,
+  a garbage collection.
+- Anything that runs in the main thread, including commands, timers and most
+  process filters, until it is moved to a background thread.
+- The main thread in `thread-join`, `mutex-lock` or `condition-wait` does not
+  ask for the lock, so another busy thread can delay its wakeup.
+- `call-process` whose child ignores SIGINT, while it is being cancelled.
+
+## Implementation
+
+`acquire_global_lock` in the main thread sets `thread_main_wants_lock` while
+it waits.  `maybe_quit_or_yield` checks this flag and is used only where
+arbitrary Lisp is about to run: `eval_sub`, `Ffuncall`, the calls and backward
+branches of the byte interpreter, and loops in native code.  Plain
+`maybe_quit` never yields, because C code calls it with pointers into buffer
+text.  A thread that has given way waits until the main thread has the lock,
+since system mutexes are not fair.
+
+It does not give way during redisplay or garbage collection, while garbage
+collection is inhibited, while input is blocked, or on the GUI thread.
+
+**Persistent event loop.**  The GUI thread never takes the lock from a
+preempted thread, whose dynamic bindings are still in force
+(`thread_try_acquire_global_lock` checks this).  While a preemptible thread
+runs, the GUI thread treats Lisp as busy: it defers the event and wakes the
+main Lisp thread, which takes the lock and handles it.
+
+**Hooks to re-apply after a GNU sync**, all marked "Fork-local" or named
+`thread_yield_*`:
+
+- `thread.c`: `post_acquire_global_lock`, `acquire_global_lock`,
+  `thread_try_acquire_global_lock`, `init_threads`, `syms_of_threads`
+- `thread.h`: the fields at the end of `struct thread_state`, declarations
+- `lisp.h`: `maybe_quit_or_yield`
+- `eval.c` (`eval_sub`, `Ffuncall`), `bytecode.c` (`exec_byte_code`, twice),
+  `comp.c` (the last entry of `helper_link_table`)
+- `callproc.c`: the read loop, the final wait, and `synch_process_pid`, which
+  is now per thread
+- `macappkit.m` (`mac_loop_try_global_lock`), `Makefile.in`
+
+Tests: `make -C test src/thread_yield-tests src/thread-tests`.
+`test/manual/thread-yield/latency.el` measures how late the main thread wakes
+while a background thread works.

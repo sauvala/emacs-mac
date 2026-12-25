@@ -217,6 +217,18 @@ struct thread_state
   struct thread_state *next_thread;
 
   struct bc_thread_state bc;
+
+  /* Fork-local, see thread_yield.c.  PREEMPTIBLE means that the thread
+     gives way to the main thread.  PREEMPTED means that it has done so
+     and has not taken the global lock again yet.  */
+  bool preemptible;
+  bool preempted;
+
+  /* Fork-local.  If nonzero, the process ID of an unreaped child of
+     call-process.  It is per thread because call-process lets other
+     threads run while it waits.  */
+  pid_t m_synch_process_pid;
+#define synch_process_pid (current_thread->m_synch_process_pid)
 } GCALIGNED_STRUCT;
 
 INLINE bool
@@ -328,6 +340,26 @@ extern void finalize_one_condvar (struct Lisp_CondVar *);
 extern void maybe_reacquire_global_lock (void);
 extern void acquire_global_lock (struct thread_state *);
 extern void release_global_lock (void);
+
+/* Fork-local, in thread_yield.c.  */
+#ifdef THREADS_ENABLED
+extern void thread_yield_request_lock (void);
+extern void thread_yield_got_lock (void);
+extern void thread_yield_note_switch (struct thread_state *);
+extern bool thread_yield_holder_preemptible_p (void);
+extern void thread_yield_wait_readable (int);
+extern void thread_yield_wait_child (pid_t);
+extern void init_thread_yield (void);
+extern void syms_of_thread_yield (void);
+#else
+INLINE void thread_yield_request_lock (void) {}
+INLINE void thread_yield_got_lock (void) {}
+INLINE void thread_yield_note_switch (struct thread_state *self) {}
+INLINE bool thread_yield_holder_preemptible_p (void) { return false; }
+INLINE void thread_yield_wait_readable (int fd) {}
+INLINE void thread_yield_wait_child (pid_t pid) {}
+INLINE void init_thread_yield (void) {}
+#endif
 
 extern void init_threads (void);
 extern void syms_of_threads (void);

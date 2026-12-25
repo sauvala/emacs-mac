@@ -116,6 +116,7 @@ post_acquire_global_lock (struct thread_state *self)
      unbind_for_thread_switch might) correctly, because we are already
      running in the context of the thread pointed by SELF.  */
   current_thread = self;
+  thread_yield_note_switch (self);
 
   if (prev_thread != current_thread)
     {
@@ -157,7 +158,14 @@ post_acquire_global_lock (struct thread_state *self)
 void
 acquire_global_lock (struct thread_state *self)
 {
-  sys_mutex_lock (&global_lock);
+  if (self == &main_thread.s)
+    {
+      thread_yield_request_lock ();
+      sys_mutex_lock (&global_lock);
+      thread_yield_got_lock ();
+    }
+  else
+    sys_mutex_lock (&global_lock);
   post_acquire_global_lock (self);
 }
 
@@ -1250,7 +1258,16 @@ thread_try_acquire_global_lock (void)
      is set. */
   if (!current_thread)
     return EBUSY;
-  return pthread_mutex_trylock (&global_lock);
+  int err = pthread_mutex_trylock (&global_lock);
+  if (err == 0 && current_thread && current_thread->preempted)
+    {
+      /* The lock is free only because a preempted thread is handing it
+	 to the main thread.  The dynamic bindings of the preempted
+	 thread are still in force, so leave the lock alone.  */
+      pthread_mutex_unlock (&global_lock);
+      return EBUSY;
+    }
+  return err;
 }
 
 int
@@ -1281,6 +1298,7 @@ init_threads (void)
 {
   sys_cond_init (&main_thread.s.thread_condvar);
   sys_mutex_init (&global_lock);
+  init_thread_yield ();
   sys_mutex_lock (&global_lock);
   current_thread = &main_thread.s;
 #if defined HAVE_ANDROID && !defined ANDROID_STUBIFY
@@ -1320,6 +1338,9 @@ syms_of_threads (void)
       defsubr (&Sthread_last_error);
       defsubr (&Sthread_buffer_disposition);
       defsubr (&Sthread_set_buffer_disposition);
+#ifdef THREADS_ENABLED
+      syms_of_thread_yield ();
+#endif
 
       staticpro (&last_thread_error);
       last_thread_error = Qnil;

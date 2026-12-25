@@ -703,7 +703,8 @@ static void *helper_link_table[] =
     helper_unwind_protect,
     specbind,
     maybe_gc,
-    maybe_quit };
+    /* Fork-local; imported as maybe_quit, so that the ABI is the same.  */
+    maybe_quit_or_yield };
 
 
 static char * ATTRIBUTE_FORMAT_PRINTF (1, 2)
