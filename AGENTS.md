@@ -242,6 +242,7 @@ Other platforms use `HAVE_NS`, `HAVE_X11`, `HAVE_NTGUI` and `HAVE_ANDROID`.
 
 **Lisp:**
 - `lisp/background-job.el` — run a function on a copy of a buffer's text in a background thread
+- `lisp/stall-log.el` — records which commands, timers and functions block the UI
 - `lisp/term/mac-win.el` — mac window initialization, keybindings, Apple event handlers
 
 **App bundle:**
