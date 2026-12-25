@@ -646,6 +646,44 @@ past the last menu record \"menu-open missing\"."
             :after (mac-loop-scenario--frame-state)
             :commands (mac-loop-scenario--commands)))))
 
+;; The same with a thread that gives way; see docs/background-threads.md.
+
+(defun mac-loop-scenario-thread-preemptible ()
+  "Type and resize while a preemptible thread computes for 4 s.
+Expect the thread to be computing throughout, every command to run
+within 150 ms of its key, and the resize to arrive."
+  (let* ((times nil)
+         (size nil)
+         (keys "ofobo")
+         (start (mac-loop-uptime))
+         (thread (make-thread (lambda () (mac-loop-scenario--busy 4))
+                              "loop-test-preemptible")))
+    (thread-set-preemptible thread t)
+    (add-hook 'post-command-hook
+              (lambda ()
+                (when (memq this-command
+                            '(open-line forward-char backward-char))
+                  (push (- (mac-loop-uptime) start) times)))
+              t)
+    (mac-loop-test-schedule
+     (append (mac-loop-scenario--type 0.5 keys 0.2)
+             '((2.0 set-size 700 500))))
+    (mac-loop-scenario--then 3.0
+      (setq size (list (frame-outer-width) (frame-outer-height)))
+      (let* ((alive (thread-live-p thread))
+             (delays (seq-map-indexed
+                      (lambda (time i) (- time 0.5 (* 0.2 i)))
+                      (reverse times)))
+             (checks
+              (list (cons 'thread-computing alive)
+                    (cons 'all-commands (= (length delays) (length keys)))
+                    (cons 'prompt (and delays (< (apply #'max delays) 0.15)))
+                    (cons 'resized (equal size '(700 500))))))
+        (thread-join thread)
+        (list :pass (not (rassq nil checks)) :checks checks
+              :delays delays :size size
+              :commands (mac-loop-scenario--commands))))))
+
 ;;; Precise scroll gestures.  The GUI thread defers scroll events
 ;;; while Lisp is busy and merges consecutive `changed' events of one
 ;;; gesture phase into one event carrying the summed deltas.

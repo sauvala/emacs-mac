@@ -36,6 +36,7 @@ macOS 27 and later.
 | Before you | Read |
 |---|---|
 | Edit the event loop, windows, menus, scrolling or text input | `docs/mac-event-loop.md` |
+| Run Lisp in a background thread, or edit `thread*.c` | `docs/background-threads.md` |
 | Start performance work | `docs/nemesis-performance-roadmap.md` (measurements, item status) |
 | Take or change a planning ticket | `.wayfinder/README.md`, `CONTEXT.md` (vocabulary) |
 | Configure or install | `README.md`, `README-mac` |
@@ -72,6 +73,7 @@ starts only if the trigger in its ticket is met.
 | Shared C code | a build `--with-rope`, then the tests for that file |
 | Rope code, or C code that reads or writes buffer text | the above, `test/manual/rope/check.sh` and `make -C test src/rope-tests` |
 | `treesit*.c` | `make -C test src/treesit-tests src/treesit_budget-tests` |
+| `thread*.c`, `callproc.c`, `maybe_quit_or_yield` callers | `make -C test src/thread_yield-tests src/thread-tests src/callproc-tests` |
 | Display wrapping (`xdisp.c`, `indent.c`, `wrapmap.c`) | `test/manual/wrap-cache/check.py` and live scrolling |
 | `macmenu.c` | `test/manual/mac-menu/check.py`, then the menu scenarios |
 | `macappkit.m`, `macterm.c` | `test/manual/mac-app-loop/run-scenarios.sh`, then an interactive check |
@@ -236,6 +238,7 @@ Other platforms use `HAVE_NS`, `HAVE_X11`, `HAVE_NTGUI` and `HAVE_ANDROID`.
 - `rope*.c`, `ropebuf.c` — rope tree, and its interface to Emacs buffers
 - `wrapmap.c` — visual line estimates for long wrapped lines
 - `treesit_budget.c` — time limit for tree-sitter parses
+- `thread_yield.c` — background Lisp threads that give way to the main thread
 
 **Lisp:**
 - `lisp/term/mac-win.el` — mac window initialization, keybindings, Apple event handlers

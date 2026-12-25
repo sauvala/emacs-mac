@@ -2623,7 +2623,7 @@ eval_sub (Lisp_Object form)
   if (!CONSP (form))
     return form;
 
-  maybe_quit ();
+  maybe_quit_or_yield ();
 
   maybe_gc ();
 
@@ -3217,7 +3217,7 @@ usage: (funcall FUNCTION &rest ARGUMENTS)  */)
 {
   specpdl_ref count;
 
-  maybe_quit ();
+  maybe_quit_or_yield ();
 
   if (++lisp_eval_depth > max_lisp_eval_depth)
     {
