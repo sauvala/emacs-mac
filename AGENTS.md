@@ -18,35 +18,67 @@ about where a change will end up, ask.
 
 ## Overview
 
-This is the **emacs-mac port** — a macOS-specific fork of GNU Emacs providing native GUI support via Core Graphics/Quartz and Cocoa AppKit. It is distinct from the official NS (Cocoa) port included in GNU Emacs.
+This is the **emacs-mac port**, a macOS-specific fork of GNU Emacs with native
+GUI support via Core Graphics/Metal and Cocoa AppKit.  It is distinct from the
+NS (Cocoa) port included in GNU Emacs.  The `nemesis` branch supports only
+macOS 27 and later.
 
 **Key branches:**
-- `emacs-mac-30_1_exp` — main branch, tracks Emacs 30.x with mac port features
-- `emacs-mac-gnu_master_exp` — experimental, tracks GNU Emacs master (upstream)
-- `nemesis` — automated weekly sync with GNU Emacs master via GitHub Actions, plus custom features
+- `nemesis`: the active branch and the base for all work here.  It follows GNU
+  Emacs master and adds the fork's own features (persistent event loop, Metal
+  rendering, rope buffers, budgeted tree-sitter parsing).
+- `emacs-mac-30_1_exp`, `emacs-mac-gnu_master_exp`: the original mac port for
+  Emacs 30 and for GNU master.  Do not base `nemesis` work on them.
+- `gnu-master`: a separate fork branch, not the upstream of `nemesis`.
 
-For local work in this checkout, use the local `nemesis` branch and keep it
-tracking `fork/nemesis`.  Push Nemesis work to the fork with:
+**Where to read more:**
 
-```bash
-git push fork HEAD:nemesis
-```
+| Before you | Read |
+|---|---|
+| Edit the event loop, windows, menus, scrolling or text input | `docs/mac-event-loop.md` |
+| Start performance work | `docs/nemesis-performance-roadmap.md` (measurements, item status) |
+| Take or change a planning ticket | `.wayfinder/README.md`, `CONTEXT.md` (vocabulary) |
+| Configure or install | `README.md`, `README-mac` |
 
-Do not treat `fork/gnu-master` as the upstream for local `nemesis` work; it is a
-separate fork branch.
+In `.wayfinder/issues/`, `macos-app-integration.md` is finished and serves as
+the design record.  `treesit-budgeted-parse.md` is open; its remaining stage
+starts only if the trigger in its ticket is met.
 
-When a coding agent discovers repository guidance that is missing, stale, or
-misleading, update this `AGENTS.md` file as part of the same change when
-practical.  Keep these notes concise and focused on durable project workflow or
-architecture facts.
+## Workflow
 
-## Application integration planning
+- Branch from `nemesis` and open a pull request into it, so that the macOS
+  build runs before the merge.  Push straight to `nemesis` only when the user
+  asks for it.  Remote names differ between checkouts (`fork` or `origin` for
+  `sauvala/emacs-mac`), so check `git remote -v`.
+- Write commit messages in the ChangeLog style of `CONTRIBUTE`: a summary line
+  without a final period, the reason for the change, then
+  `* file (function): What changed.` entries.
+- Keep the diff in upstream files small, and put fork logic in fork-only files
+  where possible.  Every changed upstream line can conflict in a GNU sync.
+- When guidance here is missing, stale or misleading, fix it in the same
+  change.  Keep this file to rules that apply widely, and put the detail of
+  one subsystem in `docs/`.
 
-The fork-local AppKit modernization map is
-`.wayfinder/issues/macos-app-integration.md`. Read `.wayfinder/README.md`
-for local ticket claims, dependencies, and research resolutions. This map is
-planning-only; it does not authorize removing the working macOS compatibility
-settings before replacement behavior has passed the agreed interactive checks.
+### Which checks to run
+
+| You changed | Run |
+|---|---|
+| Lisp | `make -C test lisp/FOO-tests` |
+| Shared C code | a build `--with-rope`, then the tests for that file |
+| Rope code, or C code that reads or writes buffer text | the above, `test/manual/rope/check.sh` and `make -C test src/rope-tests` |
+| `treesit*.c` | `make -C test src/treesit-tests src/treesit_budget-tests` |
+| Display wrapping (`xdisp.c`, `indent.c`, `wrapmap.c`) | `test/manual/wrap-cache/check.py` and live scrolling |
+| `macmenu.c` | `test/manual/mac-menu/check.py`, then the menu scenarios |
+| `macappkit.m`, `macterm.c` | `test/manual/mac-app-loop/run-scenarios.sh`, then an interactive check |
+| `macmetal.m` | `test/manual/macmetal/check.sh`, then an interactive check |
+
+Mac-only sources compile only on macOS.  Without a Mac, open a pull request to
+get the CI build, and say plainly which GUI checks were not run.  CI does not
+run `make check`.
+
+Read the summary of a test run, not only its exit status.  The tree-sitter
+tests skip when the `json` grammar is missing, and the rope tests skip in a
+build without `--with-rope`, so a run that passes may have tested nothing.
 
 ## Build Commands
 
@@ -63,6 +95,10 @@ CFLAGS="-O2 -mcpu=native" ./configure \
 make -j$(sysctl -n hw.ncpu)
 make install  # self-contained goes to /Applications/Emacs.app
 
+# Fork features, both off by default.  CI builds with both.
+#   --with-rope             rope text storage (USE_ROPE)
+#   --with-metal-rendering  Metal renderer (macmetal.m)
+
 # Debug build
 CFLAGS="-O0 -g3" ./configure --enable-mac-app=yes
 make -j$(sysctl -n hw.ncpu)
@@ -75,7 +111,23 @@ fontification), run `CFLAGS="-O2 -mcpu=native" mac/pgo-build.sh
 CONFIGURE-ARGUMENTS...` instead of configure and make; it opens Emacs
 windows while training, so it needs a GUI session.
 
-Must use clang (macOS `gcc` is aliased to clang). Real GCC cannot build this — it lacks Blocks extension support.
+### Building without a Mac
+
+A terminal-only Linux build compiles the shared C code, including the rope
+code, and runs the batch tests.  It does not compile any `mac*.[cm]` file.
+
+```bash
+apt-get install autoconf texinfo libncurses-dev libtree-sitter-dev libxml2-dev
+./autogen.sh
+CFLAGS="-O1 -g" ./configure --without-all --without-x --with-rope \
+  --with-tree-sitter --with-xml2 --enable-checking=yes,glyphs
+make -j$(nproc)
+```
+
+### Compiler and build pitfalls
+
+On macOS, build with clang (`gcc` there is an alias for it).  Real GCC cannot
+build the mac port, because it lacks the Blocks extension.
 
 Do not add `-fobjc-arc` to global `CFLAGS`. With `--with-metal-rendering`,
 the build adds ARC specifically to `macmetal.o`; other Objective-C sources
@@ -92,121 +144,27 @@ missing-symbol case, not for arbitrary dump failures.
 
 When launching the development bundle directly, set `EMACSLOADPATH` to this
 checkout's absolute `lisp` directory if the bundle lacks
-`Contents/Resources/lisp`. Validate GUI changes in a fresh GUI process with
-real edge/corner drags, actual menu commands, and `C-g`; programmatic
-`set-frame-size` alone is insufficient.
-
-### Persistent event loop
-
-The fork supports only macOS 27 and later (user decision, 2026-09-24):
-runtime validation happens on macOS 27 only, and older systems are not
-supported. The persistent AppKit event loop is the only event loop; the old
-loop, its launch selector (`EMACS_MAC_PERSISTENT_LOOP`,
-`--enable-mac-persistent-loop`), the native-menu experiments
-(`EMACS_MAC_NATIVE_MENUS`, `EMACS_MAC_WORKER_MENUS`,
-`--enable-mac-native-menus`) and the undocumented event-loop preferences
-(`NSEventConcurrentProcessingEnabled`, `NSApplicationUpdateCycleEnabled`,
-`NSWindowResizeNeedsTrackingLoop`, `NSControlPrefersGestureRecognizerTracking`)
-were removed (wayfinder S8). Do not reintroduce synthetic mouse
-release/press events or GUI-thread Lisp to work around AppKit tracking.
-
-`-[NSApplication run]` runs on the GUI thread for the process lifetime; see
-the "Persistent event loop" section of `src/macappkit.m` and
-`.wayfinder/issues/macos-app-integration.md`. The GUI thread may touch Lisp
-or redisplay state only with Lisp access
-(a request parks the Lisp thread, or the GUI holds the global lock taken by
-try-lock while Lisp waits for input). New AppKit callbacks that read or build
-Lisp state must start with `MAC_LOOP_CALLBACK_NEEDS_LISP` or
-`MAC_LOOP_QUERY_NEEDS_LISP`; a GUI-thread crash in GC or allocation usually
-means one is missing. This includes view event handlers:
-`mac_loop_send_event` takes access only for events whose hit test lands
-in the content view, but AppKit routes mouse-moved, drag and up events
-to the first responder or the view of the down event, so under a
-transparent titlebar they reach `EmacsMainView` without access.
-Scroll-wheel events that find Lisp busy are always dispatched to
-AppKit at once, to be deferred by `-[EmacsMainView scrollWheel:]`:
-AppKit drops momentum events replayed later through
-`-[NSWindow sendEvent:]`.
-Deferred precise scroll events in the middle of a scroll or momentum
-phase merge with the previous deferred one (summed deltas, newest
-event) when window, view, modifiers and phases match; phase boundaries
-never merge (`mac_loop_defer_scroll_event`). Callbacks that only sync AppKit window state to Lisp
-use `MAC_LOOP_STATE_CALLBACK_NEEDS_LISP`, which replaces a pending deferred
-callback of the same kind. While Lisp is busy, a growing window shows the
-last Metal drawable anchored top-left over the frame background, which is
-the layer's `backgroundColor`. Idle live-resize steps redraw a garbaged
-frame; `mac_update_end` holds the Metal presentation of `redraw_frame`'s
-clear, and implicit frames stay held until the redraw, so that no blank
-frame reaches the screen between steps. A held frame never waits for a
-drawable: it snapshots the backbuffer for a pending presentation. While Lisp
-is idle, each live-resize step waits (`EMACS_MAC_RESIZE_WAIT_MS`, default
-30; 0 disables) for Lisp to redraw at the new size and presents that
-frame in the step's Core Animation transaction
-(`presentsWithTransaction`), so the window edge and contents move
-together; redisplay stays on the Lisp thread. Fullscreen transitions
-skip this. `test/manual/mac-app-loop/resize-band.sh` measures the
-undrawn band at the growing edge. Do not add
-GUI-thread snapshots that read
-the window tree or faces without Lisp access. Text input and
-accessibility queries that read buffer text or glyph matrices use
-`mac_try_content_access` or `MAC_LOOP_CONTENT_QUERY`, which allow only a
-safe point (Lisp in its input wait), not access borrowed from a Lisp
-request. Otherwise they answer from the text snapshot that
-`mac_publish_text_snapshot` stores at the end of redisplay, or report
-the value as unavailable. Menu-bar selections carry the generation of the
-snapshot that
-`set_frame_menubar` published with the installed root menu, and are
-rejected with a message if the frame, selected window or buffer changed,
-or if the item's `:enable` no longer holds there; publish a new
-generation rather than mutating a snapshot that queued actions may
-reference.  A deleted frame's snapshots are retracted in
-`free_frame_menubar`.  `test/manual/mac-menu/check.py` covers the
-snapshot table.  The menu bar is filled deeply, but only once Emacs is
-idle (`mac-update-pending-menu-bars` idle timer), since a deep build
-costs 10-40 ms. Lisp keeps running while the menu bar is tracked, so
-`mac_fill_menubar` refuses to change a tracked root; the end of
-tracking queues a `mac-menu-bar-refresh` special event that applies
-the held-back update. When a top-level menu opens while Lisp waits
-for input, `menuNeedsUpdate:` asks for that menu alone with a
-`mac-menu-bar-open-refresh` special event and waits at most 50 ms,
-running Lisp requests meanwhile (D3). The refreshed menu carries its
-own snapshot generation, and the root is rebuilt when tracking ends.
-A late answer is never applied to a displayed menu. AppKit adds its own
-items to Edit, Window and Help, so never `removeAllItems` on a top-level
-menu. Menu tracking can bypass key-equivalent callbacks, so
-`-[EmacsApplication nextEventMatchingMask:...]` lets a quit key cancel
-menu-bar tracking without evaluating Lisp (D15); cancel the submenus as
-well as the root. F10 shows the menu-bar keymap as a popup, and
-repeated close/Quit requests are dropped until Lisp reaches its next
-input wait.
-
-`EMACS_MAC_TRACE_LOOP=1` traces deferrals to stderr (`2` adds every select);
-with it set, `kill -INFO <pid>` prints GUI and Lisp thread backtraces, useful
-where lldb or `sample` hang. `test/manual/mac-app-loop/run-scenarios.sh
-[scenario...]` runs scripted scenarios in fresh processes and
-`summarize.el` summarizes them. They post real NSEvents and native window
-operations from GUI-thread timers (`mac-loop-test-schedule`), so they need no
-accessibility or screen-recording permission, but they are not interactive
-acceptance: the app may be unable to become active, and plain typing needs a
-key window, so scenarios use control-key commands. Scripted drags are slower
-than real trackpad drags; use 8 ms steps to expose races.  Run the
-scenarios with `MallocScribble=1` in the environment to turn
-manual-retain/release use-after-free bugs into reliable crashes. Pass absolute
-paths to `-l` when launching the bundle directly.
+`Contents/Resources/lisp`, and pass absolute paths to `-l`.  Validate GUI
+changes in a fresh GUI process with real edge/corner drags, actual menu
+commands, and `C-g`; programmatic `set-frame-size` alone is insufficient.
 
 ```bash
 make -C test check                          # run all tests
 make -C test check-maybe                    # run only outdated tests
 make -C test lisp/simple-tests.log          # run single test file (with logging)
-make -C test lisp/simple-tests              # run single test file (interactive)
+make -C test lisp/simple-tests              # same, always re-runs, output to terminal
 make -C test SELECTOR='test-name' check     # run tests matching selector
 ```
 
 Default selector excludes `:expensive-test` and `:unstable` tags.
 
-Note that a `.log` target is only rebuilt when it is older than the test file,
-so `rm -f test/lisp/foo-tests.log` before re-running a test you just
-investigated, or you will read a stale result.
+A `.log` target is rebuilt only when it is older than the test file or the
+source file that it is named after.  Changes elsewhere, such as in other C
+files, do not count, so use the target without `.log` to avoid a stale result.
+
+Some tests already fail or hang on `nemesis`.  Before you blame your change,
+run the same test on `nemesis`; PR #29 lists the failures known on macOS on
+2026-12-22.
 
 ### Injecting settings into a test run
 
@@ -226,14 +184,9 @@ environmental rather than a real defect.
 
 ### macOS `ls` and the dired tests
 
-macOS ships BSD `ls`, which has no `--dired`, so `dired-use-ls-dired`
-auto-detects to nil.  This is **not** a cause of test failures: upstream commit
-`abde2d1ed3b` made `dired-test-filename-with-newline-1`/`-2` BSD-aware via
-`dired--ls-accept-b-switch-p`, and the full `dired-tests.el` passes 23/23 with
-stock `/bin/ls`.  Do not "fix" these by installing GNU coreutils or by editing
-the tests.  (Installing coreutils and setting `insert-directory-program` to
-`gls` is a reasonable *interactive* preference, but it is unrelated to the
-suite.)
+macOS ships BSD `ls`, which has no `--dired`.
+`dired-test-filename-with-newline-1` and `-2` therefore skip there, which is
+expected.  Do not edit the tests or install GNU coreutils to make them run.
 
 ### Standalone regression checks
 
@@ -243,10 +196,12 @@ These focused checks do not require a completed Emacs executable:
 sh test/manual/rope/check.sh             # rope edits and invariants; ASan/UBSan
 sh test/manual/macmetal/check.sh         # offscreen Metal blending; macOS GPU
 python3 test/manual/wrap-cache/check.py  # cache validity and lifecycle; ASan/UBSan
+python3 test/manual/mac-menu/check.py    # menu-bar snapshot table
 ```
 
-The Metal check needs a visible Metal GPU and may exit 77 when no device is
-available; treat that result as an environment skip.  The wrap-cache check
+All but the Metal check also run on Linux.  The Metal check needs a visible
+Metal GPU and may exit 77 when no device is available; treat that result as an
+environment skip.  The wrap-cache check
 compiles extracted production function bodies with a small fixture, so it does
 not replace live GUI scrolling or redisplay testing.  The scripts use `cc`
 (`clang` for Metal) by default and honor `CC` when set.
@@ -255,14 +210,13 @@ not replace live GUI scrolling or redisplay testing.  The scripts use `cc`
 
 ### Preprocessor Guards
 
-Mac-specific code is guarded with:
-- **`HAVE_MACGUI`** — primary guard for mac GUI code (set by configure)
-- **`DARWIN_OS`** — macOS/Darwin OS detection (from `s/darwin.h`)
-- **`MAC_OS`** — legacy internal macro
+- `HAVE_MACGUI`: mac GUI code (set by configure).  Use this one by default.
+- `DARWIN_OS`: any macOS/Darwin build, GUI or not (set by `configure.ac`).
+- `USE_ROPE`: rope buffers (`--with-rope`).
 
-Pattern: `#ifdef HAVE_MACGUI ... #endif`. Other platform guards: `HAVE_NS`, `HAVE_X11`, `HAVE_NTGUI`, `HAVE_ANDROID`.
+Other platforms use `HAVE_NS`, `HAVE_X11`, `HAVE_NTGUI` and `HAVE_ANDROID`.
 
-### Key Mac-Specific Files
+### Key Fork Files
 
 **C/Objective-C sources (`src/`):**
 - `macterm.c` — core display module, event loop, frame/window management
@@ -270,6 +224,13 @@ Pattern: `#ifdef HAVE_MACGUI ... #endif`. Other platform guards: `HAVE_NS`, `HAV
 - `macfont.m` — font handling via Core Text (`CTFontRef`, `CGFontRef`)
 - `macappkit.m` / `macappkit.h` — Objective-C AppKit integration layer
 - `macgui.h` — GUI abstractions (XGC emulation, colors, geometry)
+- `macfns.c` — frame creation and parameters, display queries
+- `macmenu.c` — menu bar, popup menus and menu-bar snapshots
+- `macselect.c` — selections, Services and Apple events
+- `macmetal.m` / `macmetal.h` — Metal renderer (the only file built with ARC)
+- `rope*.c`, `ropebuf.c` — rope tree, and its interface to Emacs buffers
+- `wrapmap.c` — visual line estimates for long wrapped lines
+- `treesit_budget.c` — time limit for tree-sitter parses
 
 **Lisp:**
 - `lisp/term/mac-win.el` — mac window initialization, keybindings, Apple event handlers
@@ -280,17 +241,66 @@ Pattern: `#ifdef HAVE_MACGUI ... #endif`. Other platform guards: `HAVE_NS`, `HAV
 
 ### How Mac Port Differs from NS Port
 
-- Direct Core Graphics/Quartz 2D rendering (not NSView-based)
+- Direct Core Graphics rendering, or Metal with `--with-metal-rendering`
 - Core Text for fonts instead of the NS font system
 - Uses `macterm.c` instead of `nsterm.m`
 - GCD (Grand Central Dispatch) for some drawing operations
 - Native Apple event handling, Services menu, DictionaryService
 - `pixel-scroll-precision-mode` does not work (use `ultra-scroll` package instead)
 
+### Persistent event loop
+
+AppKit runs on the GUI thread for the process lifetime, and Lisp runs on its
+own thread.  Read `docs/mac-event-loop.md` before editing this code.  The
+rules that prevent most crashes and hangs:
+
+- The GUI thread touches Lisp or redisplay state only with Lisp access.  Start
+  new AppKit callbacks, including view event handlers, with the matching
+  `MAC_LOOP_*` guard.  A GUI-thread crash in GC or allocation usually means
+  that one is missing.
+- Text input and accessibility queries that read buffer text or glyph matrices
+  use `mac_try_content_access` or `MAC_LOOP_CONTENT_QUERY`, never access
+  borrowed from a Lisp request.
+- Never make the GUI thread wait for Lisp without a time limit.
+- Do not add synthetic mouse events, GUI-thread Lisp, or undocumented AppKit
+  preferences to work around AppKit tracking.
+- Never change a displayed menu or a tracked menu-bar root, call `removeAllItems` on a
+  top-level menu, or mutate a published menu snapshot.
+- Do not bring back the old event loop or its launch options.
+
+### Rope buffers
+
+With `--with-rope`, a buffer can store its text in a rope instead of a gap
+buffer.  `rope-enable-default` turns this on for new buffers, and
+`buffer-enable-rope` for one empty multibyte buffer.  Unibyte buffers keep the
+gap, so shared C code must handle both: test `text->using_rope` inside
+`#ifdef USE_ROPE`.
+
+- **No gap arithmetic.**  `GPT_ADDR`, `GAP_SIZE`, `BEG_ADDR`, `move_gap_both`,
+  `BUF_BYTE_ADDRESS`, `BUF_CHAR_ADDRESS`, `PTR_BYTE_POS` and
+  `BUF_PTR_BYTE_POS` are wrong for a rope buffer.  Some of them assert this,
+  but only with `--enable-checking`; otherwise they read or write wrong memory
+  silently.
+- **Text is contiguous only within a chunk** (at most 128 bytes).  A pointer
+  from `BYTE_POS_ADDR` is good up to `BUFFER_CEILING_OF`, and only until the
+  next edit.  Loop over chunks, or copy the region with `rope_get_text_emacs`.
+- **Do not write through a pointer or `FETCH_BYTE`.**  Use
+  `rope_set_byte_emacs`, or the insertion functions in `insdel.c`.
+- **A separate rope path must do all that the gap path does:** update `MODIFF`
+  and point, notify tree-sitter, and run the change hooks.
+- **Caches of buffer text need the visible region in their key.**  Narrowing
+  changes neither the buffer nor `MODIFF`.
+- The `rope_*_emacs` functions act on `current_buffer`, except those that take
+  a buffer argument.
+
+`rope_replace_range` in `insdel.c` and `rope_linearize_cached` in `search.c`
+are good models.  Add a test to `test/src/rope-tests.el` that compares a rope
+buffer with a gap buffer.
+
 ## Merge Conflict Resolution
 
 When merging GNU master into mac port branches:
-- For code inside `#ifdef HAVE_MACGUI` / `MAC_OS` blocks: preserve mac-port version, integrate upstream structural changes
+- For code inside `#ifdef HAVE_MACGUI` or `USE_ROPE` blocks: preserve mac-port version, integrate upstream structural changes
 - For purely upstream files with no mac changes: take the upstream version
 - Prefer keeping BOTH sides when possible
 - The mac port `slurp_image` has a different signature (`f, img, filename, &size, type`) vs upstream (`filename, &size, type`)
@@ -329,6 +339,12 @@ fast-forwards `nemesis`; on conflict, Claude Code (Opus) resolves them in a
 draft PR, which is merged after the build.  A failed build leaves a draft PR
 (or a comment on the conflict PR) for a human.
 
+In practice, conflicts have needed manual work: no weekly run between
+19 October and 21 December 2026 got as far as updating `nemesis`.  To take
+over, merge the same GNU commit into a branch from `nemesis`, resolve, build,
+and open a new PR.  Do not build on the `sync/nemesis-DATE` branch, whose
+history holds a commit with conflict markers.
+
 `.github/workflows/macos-build.yml` — builds the mac port (with rope,
 Metal rendering and tree-sitter) on a GitHub macOS runner, then runs a
 batch smoke test and the rope and wrap-cache checks.  It runs for pull
@@ -345,6 +361,10 @@ mismatch surfaces only as a compile error afterwards.  After every sync, build
 before assuming the merge is done.  Example: upstream `2a5169156b3` dropped the
 `autoload` argument from `access_keymap`, breaking eight mac-port call sites
 that the merge left untouched.
+
+Code inside `#ifdef USE_ROPE` in shared files has the same problem, and only a
+build `--with-rope` shows it.  Example: the November 2026 sync broke rope
+calls in `src/coding.c` and `src/pdumper.c`.
 
 The same holds for tables that must match upstream's: when `frame_parms` in
 `src/frame.c` gains entries, `mac_frame_parm_handlers` in `src/macfns.c`
