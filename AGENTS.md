@@ -46,9 +46,14 @@ starts only if the trigger in its ticket is met.
 
 ## Workflow
 
-- Branch from `nemesis` and open a pull request into it, so that the macOS
-  build runs before the merge.  Push straight to `nemesis` only when the user
-  asks for it.  Remote names differ between checkouts (`fork` or `origin` for
+- Commit to `nemesis` and push it directly once a local macOS build passes with
+  the change (configured like CI, `--with-rope --with-metal-rendering
+  --with-tree-sitter`) along with the checks below.  Changes that are not
+  compiled, such as documentation, need no build.
+- Open a pull request into `nemesis` instead when you cannot build on macOS and
+  the change affects the build, or when you want a review.  A Linux build is
+  not enough, because it skips the mac-only sources.
+- Never force-push `nemesis`.  Remote names differ between checkouts (`fork` or `origin` for
   `sauvala/emacs-mac`), so check `git remote -v`.
 - Write commit messages in the ChangeLog style of `CONTRIBUTE`: a summary line
   without a final period, the reason for the change, then
@@ -72,8 +77,8 @@ starts only if the trigger in its ticket is met.
 | `macappkit.m`, `macterm.c` | `test/manual/mac-app-loop/run-scenarios.sh`, then an interactive check |
 | `macmetal.m` | `test/manual/macmetal/check.sh`, then an interactive check |
 
-Mac-only sources compile only on macOS.  Without a Mac, open a pull request to
-get the CI build, and say plainly which GUI checks were not run.  CI does not
+Mac-only sources compile only on macOS.  Without a Mac, a pull request gets you
+the CI build.  Say plainly which GUI checks were not run.  CI does not
 run `make check`.
 
 Read the summary of a test run, not only its exit status.  The tree-sitter
@@ -264,8 +269,8 @@ rules that prevent most crashes and hangs:
 - Never make the GUI thread wait for Lisp without a time limit.
 - Do not add synthetic mouse events, GUI-thread Lisp, or undocumented AppKit
   preferences to work around AppKit tracking.
-- Never change a displayed menu or a tracked menu-bar root, call `removeAllItems` on a
-  top-level menu, or mutate a published menu snapshot.
+- Never change a displayed menu or a tracked menu-bar root, call
+  `removeAllItems` on a top-level menu, or mutate a published menu snapshot.
 - Do not bring back the old event loop or its launch options.
 
 ### Rope buffers
