@@ -241,6 +241,7 @@ Other platforms use `HAVE_NS`, `HAVE_X11`, `HAVE_NTGUI` and `HAVE_ANDROID`.
 - `thread_yield.c` — background Lisp threads that give way to the main thread
 
 **Lisp:**
+- `lisp/background-job.el` — run a function on a copy of a buffer's text in a background thread
 - `lisp/term/mac-win.el` — mac window initialization, keybindings, Apple event handlers
 
 **App bundle:**

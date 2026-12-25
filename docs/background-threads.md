@@ -28,6 +28,23 @@ redisplay.  Other threads keep the cooperative behavior.
 output and for the program to exit, and `thread-signal` can end that wait.
 `call-process` in the main thread blocks as before.
 
+## Background jobs
+
+`lisp/background-job.el` is the usual way to use such a thread.  It gives a
+function a copy of the buffer's text, and passes the result to a callback in
+the main thread only if the text is unchanged.
+
+```elisp
+(background-job-start #'my-find-problems      ; in a copy of the text
+                      :then #'my-show-problems ; in the original buffer
+                      :key 'my-linter)         ; replaces an unfinished run
+```
+
+Write the function so that it depends only on the text and on the data it
+closes over, and returns plain data.  It could then also run in another
+process.  `thread--wake-main` makes the main thread notice the finished job
+while it waits for input.
+
 ## Rules for code in a preemptible thread
 
 The main thread can run between any two function calls.
@@ -82,8 +99,10 @@ main Lisp thread, which takes the lock and handles it.
   `comp.c` (the last entry of `helper_link_table`)
 - `callproc.c`: the read loop, the final wait, and `synch_process_pid`, which
   is now per thread
+- `process.c` (`add_main_thread_read_fd`)
 - `macappkit.m` (`mac_loop_try_global_lock`), `Makefile.in`
 
-Tests: `make -C test src/thread_yield-tests src/thread-tests`.
+Tests: `make -C test src/thread_yield-tests src/thread-tests
+lisp/background-job-tests`.
 `test/manual/thread-yield/latency.el` measures how late the main thread wakes
 while a background thread works.

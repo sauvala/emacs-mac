@@ -31,11 +31,13 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <config.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/wait.h>
 
 #include "lisp.h"
 #include "blockinput.h"
 #include "keyboard.h"
+#include "process.h"
 #include "syssignal.h"
 #include "systime.h"
 #include "sysselect.h"
@@ -240,6 +242,57 @@ See `thread-set-preemptible'.  */)
   return XTHREAD (thread)->preemptible ? Qt : Qnil;
 }
 
+/* Pipe that ends an input wait of the main thread.  */
+static int wake_fds[2] = { -1, -1 };
+
+static void
+wake_main_callback (int fd, void *data)
+{
+  char buf[64];
+  while (emacs_read (fd, buf, sizeof buf) == sizeof buf)
+    continue;
+}
+
+DEFUN ("thread--wake-main", Fthread__wake_main, Sthread__wake_main, 0, 0, 0,
+       doc: /* Make the main thread look for due timers.
+A thread calls this after it has added a timer, which the main thread
+would otherwise not notice before its current wait for input ends.
+
+The first call must be in the main thread, to set this up.  Further
+calls there do nothing.  */)
+  (void)
+{
+  if (main_thread_p (current_thread))
+    {
+      if (wake_fds[0] < 0)
+	{
+	  int fds[2];
+	  if (emacs_pipe (fds) != 0)
+	    report_file_error ("Creating pipe", Qnil);
+	  if (FD_SETSIZE <= fds[0]
+	      || fcntl (fds[0], F_SETFL, O_NONBLOCK) != 0
+	      || fcntl (fds[1], F_SETFL, O_NONBLOCK) != 0)
+	    {
+	      emacs_close (fds[0]);
+	      emacs_close (fds[1]);
+	      error ("Cannot set up the pipe that wakes the main thread");
+	    }
+	  add_main_thread_read_fd (fds[0], wake_main_callback);
+	  wake_fds[0] = fds[0];
+	  wake_fds[1] = fds[1];
+	}
+    }
+  else if (wake_fds[1] < 0)
+    error ("thread--wake-main was not set up in the main thread");
+  else
+    {
+      /* If the pipe is full, a wakeup is pending already.  */
+      char c = 0;
+      emacs_write (wake_fds[1], &c, 1);
+    }
+  return Qnil;
+}
+
 void
 init_thread_yield (void)
 {
@@ -252,6 +305,7 @@ syms_of_thread_yield (void)
 {
   defsubr (&Sthread_set_preemptible);
   defsubr (&Sthread_preemptible_p);
+  defsubr (&Sthread__wake_main);
 
   DEFVAR_LISP ("inhibit-thread-preemption", Vinhibit_thread_preemption,
     doc: /* Non-nil means that a preemptible thread does not give way.
