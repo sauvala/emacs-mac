@@ -145,7 +145,7 @@ jobs:
       - name: Resolve conflicts with Claude
         uses: anthropics/claude-code-action@v1
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
             This branch has merge conflicts from merging GNU Emacs master into
             the emacs-mac port branch. The conflicting files are:
@@ -169,8 +169,8 @@ jobs:
 
             After resolving all conflicts, run: git add -A && git commit -m "Resolve merge conflicts from GNU master sync"
           claude_args: |
-            --model claude-opus-4-6
-            --max-turns 30
+            --model claude-opus-5-6
+            --max-turns 100
             --allowedTools Bash,Read,Edit,Write,Grep,Glob
 
       - name: Check and push the resolution

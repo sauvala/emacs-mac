@@ -347,6 +347,12 @@ fast-forwards `nemesis`; on conflict, Claude Code (Opus) resolves them in a
 draft PR, which is merged after the build.  A failed build leaves a draft PR
 (or a comment on the conflict PR) for a human.
 
+The Claude step runs on a Claude subscription through the repository secret
+`CLAUDE_CODE_OAUTH_TOKEN`, made with `claude setup-token`; it expires after a
+year.  Do not also pass `anthropic_api_key`, which takes precedence.  The step
+uses Opus rather than Sonnet because a passing build does not show that a
+conflict was resolved correctly, and the PR is merged without review.
+
 In practice, conflicts have needed manual work: no weekly run between
 19 October and 21 December 2026 got as far as updating `nemesis`.  To take
 over, merge the same GNU commit into a branch from `nemesis`, resolve, build,
