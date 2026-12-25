@@ -1,0 +1,62 @@
+name: macOS igc build
+
+# Build the NS port with the incremental garbage collector (see
+# docs/igc.md) and run tests on it.  This is separate from macos-build.yml,
+# which gates the weekly GNU sync: a problem with igc should not block that.
+
+on:
+  pull_request:
+    branches: [nemesis]
+    paths:
+      - 'src/**'
+      - 'mps/**'
+      - 'configure.ac'
+      - '.github/workflows/macos-igc-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    concurrency:
+      group: macos-igc-build-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          brew install autoconf pkgconf texinfo tree-sitter
+          echo "$(brew --prefix texinfo)/bin" >> "$GITHUB_PATH"
+
+      - name: Configure
+        run: |
+          ./autogen.sh
+          CC=clang CFLAGS="-O2 -g" ./configure --without-mac --with-ns \
+            --with-mps=yes --with-rope --with-tree-sitter
+
+      - name: Build
+        run: make -j"$(sysctl -n hw.ncpu)"
+
+      - name: Smoke test
+        run: |
+          src/emacs -Q --batch --eval '
+            (progn
+              (princ (format "%s\n" (emacs-version)))
+              (unless (and (featurep (quote mps)) (featurep (quote ns)))
+                (kill-emacs 1)))'
+
+      - name: Tests
+        run: |
+          for t in buffer fns alloc search rope thread; do
+            make -C test "src/$t-tests" || exit 1
+          done
+
+      - name: Benchmark
+        run: |
+          src/emacs -Q --batch -l test/manual/igc-bench/igc-bench.el \
+            -f igc-bench-run

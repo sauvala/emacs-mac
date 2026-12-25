@@ -40,6 +40,7 @@ macOS 27 and later.
 | Start performance work | `docs/nemesis-performance-roadmap.md` (measurements, item status) |
 | Take or change a planning ticket | `.wayfinder/README.md`, `CONTEXT.md` (vocabulary) |
 | Configure or install | `README.md`, `README-mac` |
+| Touch `igc.c`, GC roots or `HAVE_MPS` code, or merge `feature/igc3` | `docs/igc.md` |
 
 In `.wayfinder/issues/`, `macos-app-integration.md` is finished and serves as
 the design record.  `treesit-budgeted-parse.md` is open; its remaining stage
@@ -220,6 +221,9 @@ not replace live GUI scrolling or redisplay testing.  The scripts use `cc`
 - `HAVE_MACGUI`: mac GUI code (set by configure).  Use this one by default.
 - `DARWIN_OS`: any macOS/Darwin build, GUI or not (set by `configure.ac`).
 - `USE_ROPE`: rope buffers (`--with-rope`).
+- `HAVE_MPS`: the incremental collector (`--with-mps`, off by default, not for
+  the mac port).  It moves objects: never keep a raw pointer to one in static or
+  malloc'ed memory without a root.
 
 Other platforms use `HAVE_NS`, `HAVE_X11`, `HAVE_NTGUI` and `HAVE_ANDROID`.
 
