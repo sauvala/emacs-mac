@@ -37,6 +37,7 @@ macOS 27 and later.
 |---|---|
 | Edit the event loop, windows, menus, scrolling or text input | `docs/mac-event-loop.md` |
 | Run Lisp in a background thread, or edit `thread*.c` | `docs/background-threads.md` |
+| Change how packages are upgraded in the background | `docs/background-packages.md` |
 | Start performance work | `docs/nemesis-performance-roadmap.md` (measurements, item status) |
 | Take or change a planning ticket | `.wayfinder/README.md`, `CONTEXT.md` (vocabulary) |
 | Configure or install | `README.md`, `README-mac` |
@@ -242,6 +243,7 @@ Other platforms use `HAVE_NS`, `HAVE_X11`, `HAVE_NTGUI` and `HAVE_ANDROID`.
 
 **Lisp:**
 - `lisp/term/mac-win.el` — mac window initialization, keybindings, Apple event handlers
+- `lisp/emacs-lisp/package-background.el` — package upgrades in worker processes
 
 **App bundle:**
 - `mac/Emacs.app/` — application bundle structure and resources
