@@ -32,10 +32,11 @@ output and for the program to exit, and `thread-signal` can end that wait.
 
 The main thread can run between any two function calls.
 
-- **Work in buffers of your own.**  Copy the text you need, and note
-  `buffer-chars-modified-tick`.  Apply the result to the user's buffer inside
-  `inhibit-thread-preemption`, and only if the tick is unchanged.  The user
-  can edit or kill the buffer at any moment.
+- **Work on a snapshot, and let only the main thread change live buffers.**
+  This is how Zed and Neovim avoid shared state.  Copy the text into a buffer
+  of your own and note `buffer-chars-modified-tick`.  Hand the result to the
+  main thread, which applies it only if the buffer is live and the tick is
+  unchanged.  The user can edit or kill the buffer at any moment.
 - **Do not narrow, or move point in, a buffer that the user can see.**  Point
   and narrowing belong to the buffer, so the main thread sees them.
 - **Do not change the selected window or frame.**  They are global.
