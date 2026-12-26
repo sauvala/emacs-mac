@@ -389,8 +389,8 @@ loop the answers are live again."
 The begin and end notifications are sent by the `menu-tracking' action.
 Expect the new loop to keep the tracked root menu (same count and
 generation, a \"menu fill deferred while tracking\" record) and to
-install the new top-level menu within the idle timer's 0.2 s after
-tracking ends."
+install the new top-level menu once tracking ends, which queues a
+`mac-menu-bar-refresh' event instead of waiting for the idle timer."
   (mac-loop-scenario--install-looptest-menu)
   (mac-loop-test-schedule
    '((0.3 menu-tracking 1) (1.2 menu-tracking 2) (1.5 menu-tracking 0)
@@ -682,6 +682,57 @@ within 150 ms of its key, and the resize to arrive."
         (thread-join thread)
         (list :pass (not (rassq nil checks)) :checks checks
               :delays delays :size size
+              :commands (mac-loop-scenario--commands))))))
+
+;; An update of the whole menu bar takes tens of milliseconds, so it must
+;; not run between two keys.  The `:enable' form of an item inside a menu
+;; is evaluated only by such an update.
+
+(defvar mac-loop-scenario--menu-builds nil
+  "Times of whole menu-bar updates, most recent first.")
+
+(defun mac-loop-scenario-menu-typing ()
+  "Type while a timer keeps changing the menu bar.
+Expect no update of the whole menu bar between the first and the last
+key, and one soon after."
+  (define-key global-map [menu-bar looptest]
+              (cons "LoopTest" (make-sparse-keymap "LoopTest")))
+  (define-key global-map [menu-bar looptest run]
+              '(menu-item "Run" ignore
+                          :enable (push (mac-loop-uptime)
+                                        mac-loop-scenario--menu-builds)))
+  (let* ((n 0)
+         (keys "ofobofobofob")
+         (start (mac-loop-uptime))
+         (first (+ start 0.5))
+         (last (+ first (* 0.15 (1- (length keys)))))
+         (timer (run-at-time
+                 0 0.04
+                 (lambda ()
+                   ;; A new title replaces the menu bar.
+                   (define-key global-map [menu-bar looptest2]
+                               (cons (format "Test%d" (setq n (1+ n)))
+                                     (make-sparse-keymap "Test")))
+                   (force-mode-line-update t)))))
+    (mac-loop-test-schedule (mac-loop-scenario--type 0.5 keys 0.15))
+    (run-at-time 2.3 nil (lambda () (cancel-timer timer)))
+    (mac-loop-scenario--then 4.0
+      (let* ((builds (reverse mac-loop-scenario--menu-builds))
+             ;; Emacs is idle, and may update, until the first key arrives.
+             (during (seq-count (lambda (time) (< (+ first 0.1) time last))
+                                builds))
+             (checks
+              (list (cons 'all-commands (= (length (mac-loop-scenario--commands))
+                                           (length keys)))
+                    (cons 'none-while-typing (zerop during))
+                    (cons 'updated-after
+                          (and (seq-some (lambda (time)
+                                           (< last time (+ last 1.5)))
+                                         builds)
+                               t)))))
+        (list :pass (not (rassq nil checks)) :checks checks
+              :count during
+              :menus (mapcar (lambda (time) (- time start)) builds)
               :commands (mac-loop-scenario--commands))))))
 
 ;;; Precise scroll gestures.  The GUI thread defers scroll events
