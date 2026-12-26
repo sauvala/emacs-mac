@@ -310,7 +310,7 @@ macfns.o: macfns.c macterm.h macgui.h frame.h $(INTERVALS_H) window.h buffer.h \
 macmenu.o: macmenu.c frame.h dispextern.h macgui.h termhooks.h keyboard.h \
   systime.h coding.h composite.h keymap.h window.h blockinput.h atimer.h \
   buffer.h charset.h macterm.h menu.h lisp.h $(config_h)
-macterm.o: macterm.c blockinput.h atimer.h systime.h macterm.h macgui.h \
+macterm.o: macterm.c macscrollwait.h blockinput.h atimer.h systime.h macterm.h macgui.h \
   frame.h $(INTERVALS_H) systty.h charset.h character.h coding.h fontset.h \
   termhooks.h termopts.h termchar.h disptab.h buffer.h window.h keyboard.h \
   keymap.h font.h ccl.h lisp.h $(config_h)

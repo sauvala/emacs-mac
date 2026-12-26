@@ -204,6 +204,7 @@ sh test/manual/rope/check.sh             # rope edits and invariants; ASan/UBSan
 sh test/manual/macmetal/check.sh         # offscreen Metal blending; macOS GPU
 python3 test/manual/wrap-cache/check.py  # cache validity and lifecycle; ASan/UBSan
 python3 test/manual/mac-menu/check.py    # menu-bar snapshot table
+sh test/manual/scroll-wait/check.sh      # log of scroll waits; ASan/UBSan
 ```
 
 All but the Metal check also run on Linux.  The Metal check needs a visible

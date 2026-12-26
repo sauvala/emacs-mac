@@ -664,6 +664,8 @@ extern void mac_get_select_latency_stats (struct mac_select_latency_stats *,
 extern void mac_alert_sound_play (void);
 extern double mac_appkit_version (void);
 extern double mac_system_uptime (void);
+extern void mac_scroll_wait_begin (Lisp_Object, double, int, double);
+extern void mac_scroll_wait_idle (void);
 extern bool mac_is_current_process_frontmost (void);
 extern void mac_bring_current_process_to_front (bool);
 extern bool mac_trash_file (const char *, CFErrorRef *);
