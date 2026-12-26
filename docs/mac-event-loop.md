@@ -62,6 +62,14 @@ down event.  Under a transparent titlebar they therefore reach
   newest event) when window, view, modifiers and phases match.  Phase
   boundaries never merge.
 
+`M-x mac-scroll-wait-mode` records how long the text stands still because
+Lisp is busy, for any scroll command, and `M-x mac-scroll-wait-report` shows
+the result.  A wait runs from the timestamp of the first scroll event until
+redisplay shows the window at another position, or Lisp waits for input with
+none left.  Only vertical scroll events without modifiers count.  The code is
+in `src/macscrollwait.h`, `macterm.c` (`mac_scroll_wait_*`) and
+`lisp/mac-scroll-wait.el`.
+
 ## Live resize
 
 - While Lisp is busy, a growing window shows the last Metal drawable anchored
