@@ -735,6 +735,76 @@ key, and one soon after."
               :menus (mapcar (lambda (time) (- time start)) builds)
               :commands (mac-loop-scenario--commands))))))
 
+;; Where the time of a key goes.  The delays of `thread-preemptible' count
+;; from the time a key was planned for, so they include a late test timer.
+
+(defun mac-loop-scenario--key-stages (planned commands)
+  "Return the stages of each key as a list (LATE SEND RUN) in ms.
+PLANNED holds the times the keys were scheduled for, and COMMANDS the
+times their commands finished.  LATE is how late the test posted the key,
+SEND how long AppKit took to deliver it to Emacs, and RUN how long Emacs
+took from there to the end of the command."
+  (let (posted sent stages)
+    (dolist (record (nth 2 (mac-loop-test-results)))
+      (cond ((string-prefix-p "post key" (cdr record))
+             (push (car record) posted))
+            ;; 10 is NSEventTypeKeyDown.
+            ((string-prefix-p "dispatch 10 " (cdr record))
+             (push (car record) sent))))
+    (setq posted (nreverse posted) sent (nreverse sent))
+    (while (and planned posted sent commands)
+      (let ((times (list (pop planned) (pop posted) (pop sent)
+                         (pop commands))))
+        (push (seq-mapn (lambda (from to)
+                          (/ (fround (* 10000 (- to from))) 10))
+                        times (cdr times))
+              stages)))
+    (nreverse stages)))
+
+(defun mac-loop-scenario--first-key (rounds)
+  "Type four keys in each of ROUNDS, a list of `busy' and `quiet'.
+A preemptible thread computes during a busy round.  Report the stages of
+every key; see `mac-loop-scenario--key-stages'."
+  (let ((planned nil) (commands nil) (time 0) (count (* 4 (length rounds))))
+    (add-hook 'post-command-hook
+              (lambda ()
+                (when (memq this-command
+                            '(open-line forward-char backward-char))
+                  (push (mac-loop-uptime) commands)))
+              t)
+    (dolist (round rounds)
+      (run-at-time
+       time nil
+       (lambda ()
+         (let ((start (mac-loop-uptime)))
+           (dotimes (i 4)
+             (push (+ start 0.5 (* 0.2 i)) planned))
+           (when (eq round 'busy)
+             (thread-set-preemptible
+              (make-thread (lambda () (mac-loop-scenario--busy 1.5))
+                           "loop-test-first-key")
+              t))
+           (mac-loop-test-schedule
+            (mac-loop-scenario--type 0.5 "ofob" 0.2)))))
+      (setq time (+ time 2)))
+    (mac-loop-scenario--then (+ time 0.5)
+      (let ((stages (mac-loop-scenario--key-stages
+                     (reverse planned) (reverse commands))))
+        (list :pass (= (length stages) (length commands) count)
+              :key-window (seq-some
+                           (lambda (record)
+                             (string-prefix-p "activate key=1" (cdr record)))
+                           (nth 2 (mac-loop-test-results)))
+              :stages (seq-mapn #'cons rounds (seq-partition stages 4)))))))
+
+(defun mac-loop-scenario-first-key-quiet ()
+  "Time the first keys of a process while no thread computes."
+  (mac-loop-scenario--first-key '(quiet busy quiet)))
+
+(defun mac-loop-scenario-first-key-busy ()
+  "Time the first keys of a process while a preemptible thread computes."
+  (mac-loop-scenario--first-key '(busy quiet busy)))
+
 ;;; Precise scroll gestures.  The GUI thread defers scroll events
 ;;; while Lisp is busy and merges consecutive `changed' events of one
 ;;; gesture phase into one event carrying the summed deltas.
@@ -832,16 +902,21 @@ All events are deferred.  Expect the `changed' events of each phase to
 arrive merged (fewer than posted), the pixel total (-93) preserved,
 and the began/ended events unmerged and in order.  The merged event
 carries the timestamp of the newest event it stands for, so it is at
-least 50 ms later than its phase's `began'."
+least 50 ms later than its phase's `began'.  Also expect
+`mac-log-scroll-waits' to record one long wait for the whole gesture's
+pixels, from its first event."
   (mac-loop-scenario--wheel-setup)
   (let ((length (mac-loop-scenario--c-busy-length 0.8))
         busy)
+    (mac-scroll-wait-data t)
+    (setq mac-log-scroll-waits t)
     (mac-loop-test-schedule (mac-loop-scenario--scroll-gesture 0.1 0.004))
     (setq busy (mac-loop-scenario--c-busy length))
     (mac-loop-scenario--then 1.5
       (let* ((s (mac-loop-scenario--wheel-summary))
              (events (plist-get s :events))
              (began (nth 3 (assoc 'began events)))
+             (waits (cdr (mac-scroll-wait-data t)))
              (first-changed (nth 3 (assoc 'changed events)))
              (checks
               (list
@@ -854,11 +929,16 @@ least 50 ms later than its phase's `began'."
                      (< (plist-get s :momentum-changed) 15))
                (cons 'total (= (plist-get s :total) -93.0))
                (cons 'ordered (plist-get s :timestamps-ordered))
+               (cons 'wait-logged
+                     (and (= (length waits) 1)
+                          (> (nth 0 (car waits)) 0.2)
+                          (= (nth 2 (car waits)) -93.0)))
                (cons 'newest-timestamp
                      (and began first-changed
                           (>= (- first-changed began) 0.05))))))
+        (setq mac-log-scroll-waits nil)
         (append (list :pass (not (rassq nil checks)) :checks checks
-                      :busy busy)
+                      :busy busy :waits waits)
                 s)))))
 
 (defun mac-loop-scenario-idle-scroll ()

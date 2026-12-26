@@ -62,6 +62,14 @@ down event.  Under a transparent titlebar they therefore reach
   newest event) when window, view, modifiers and phases match.  Phase
   boundaries never merge.
 
+`M-x mac-scroll-wait-mode` records how long the text stands still because
+Lisp is busy, for any scroll command, and `M-x mac-scroll-wait-report` shows
+the result.  A wait runs from the timestamp of the first scroll event until
+redisplay shows the window at another position, or Lisp waits for input with
+none left.  Only vertical scroll events without modifiers count.  The code is
+in `src/macscrollwait.h`, `macterm.c` (`mac_scroll_wait_*`) and
+`lisp/mac-scroll-wait.el`.
+
 ## Live resize
 
 - While Lisp is busy, a growing window shows the last Metal drawable anchored
@@ -137,5 +145,16 @@ screen-recording permission.  They are not interactive acceptance:
   window, so scenarios use control-key commands.
 - Scripted drags are slower than real trackpad drags; use 8 ms steps to
   expose races.
+
+`first-key-quiet` and `first-key-busy` time the first keys of a process,
+because `thread-preemptible` once showed about 45 ms for the first key and
+2.5 ms or more for later ones.  `:stages` gives `(LATE SEND RUN)` in
+milliseconds for each key.  If only the first key of the process is slow,
+`LATE` points to the test's own timer, `SEND` to AppKit's event queue, and
+`RUN` to AppKit's key handling or Emacs.  If the first key of each busy round
+is slow, look at the lock handoff in `thread_yield.c`.  In a Linux terminal
+the whole path takes under 1 ms for the first key, with or without a busy
+thread.  `:key-window` tells whether Emacs could become active; if not, keys
+bypass the menu and the input method.
 
 Pass absolute paths to `-l` when launching the bundle directly.

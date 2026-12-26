@@ -149,6 +149,7 @@ static void mac_loop_with_lisp_access_or_defer (void (^) (void));
 static void mac_loop_send_event (NSEvent *);
 static bool mac_loop_scroll_mergeable_p (NSEvent *);
 static void mac_loop_scroll_callback (NSView *, NSEvent *);
+static NSTimeInterval mac_loop_scroll_first_timestamp (NSEvent *, int *);
 static void mac_loop_merged_scroll_deltas (NSEvent *, CGFloat *, CGFloat *,
 					   CGFloat *, CGFloat *, CGFloat *);
 static void mac_loop_queue_input_event (const struct input_event *);
@@ -7308,6 +7309,17 @@ event_phase_to_symbol (NSEventPhase phase)
   XSETFRAME (inputEvent.frame_or_window, f);
   inputEvent.arg = make_vector (1, arg);
   inputEvent.timestamp = theEvent.timestamp * 1000;
+  if (type == NSEventTypeScrollWheel && modifiers == 0)
+    {
+      int count;
+      double first = mac_loop_scroll_first_timestamp (theEvent, &count);
+
+      /* A wheel without precise deltas counts in lines.  */
+      mac_scroll_wait_begin (window, first, count,
+			     (theEvent.hasPreciseScrollingDeltas
+			      ? scrollingDeltaY
+			      : deltaY * FRAME_LINE_HEIGHT (f)));
+    }
   [self sendAction:action to:target];
 }
 
@@ -17870,6 +17882,8 @@ mac_select (int nfds, fd_set *rfds, fd_set *wfds, fd_set *efds,
   NSView *view;
   CGFloat deltaX, deltaY, deltaZ, scrollingDeltaX, scrollingDeltaY;
   int count;
+  /* The timestamp of the oldest of the events.  */
+  NSTimeInterval firstTimestamp;
 }
 @end
 
@@ -18588,6 +18602,7 @@ mac_loop_defer_scroll_event (NSEvent *event, NSView *view)
       scroll->event = MRC_RETAIN (event);
       scroll->view = MRC_RETAIN (view);
       scroll->count = 1;
+      scroll->firstTimestamp = event.timestamp;
       [mac_loop_deferred_events addObject:scroll];
       MRC_RELEASE (scroll);
     }
@@ -18635,6 +18650,23 @@ mac_loop_merged_scroll_deltas (NSEvent *event, CGFloat *deltaX,
   *deltaZ = scroll->deltaZ;
   *scrollingDeltaX = scroll->scrollingDeltaX;
   *scrollingDeltaY = scroll->scrollingDeltaY;
+}
+
+/* Likewise, store in *COUNT how many events EVENT stands for, and
+   return the timestamp of the first.  */
+
+static NSTimeInterval
+mac_loop_scroll_first_timestamp (NSEvent *event, int *count)
+{
+  EmacsLoopScrollEvent *scroll = mac_loop_merged_scroll;
+
+  if (scroll == nil || scroll->event != event)
+    {
+      *count = 1;
+      return event.timestamp;
+    }
+  *count = scroll->count;
+  return scroll->firstTimestamp;
 }
 
 /* GUI thread, with Lisp access: handle the deferred NSEvents and then
@@ -19122,6 +19154,9 @@ mac_loop_select (int nfds, fd_set *rfds, fd_set *wfds, fd_set *efds,
   if (nfds <= mac_select_fds[0])
     nfds = mac_select_fds[0] + 1;
 
+  /* Scroll events still deferred start a wait of their own later.  */
+  if (keyboard_p)
+    mac_scroll_wait_idle ();
   __atomic_add_fetch (&mac_loop_wait_generation, 1, __ATOMIC_RELEASE);
   __atomic_store_n (&mac_loop_lisp_waiting_p, true, __ATOMIC_RELEASE);
   if (__atomic_load_n (&mac_loop_gui_awaits_idle, __ATOMIC_ACQUIRE))

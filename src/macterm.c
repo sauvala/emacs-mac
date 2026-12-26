@@ -27,6 +27,7 @@ along with GNU Emacs Mac port.  If not, see <https://www.gnu.org/licenses/>.  */
 
 #include "macterm.h"
 #include "macmetal.h"
+#include "macscrollwait.h"
 
 #include "systime.h"
 
@@ -1581,6 +1582,121 @@ mac_update_end (struct frame *f)
 #endif
 }
 
+/* How long scroll events wait for Lisp (fork-local).
+
+   A wait starts with the arrival of a vertical scroll event without
+   modifiers.  It ends when redisplay shows its window at another
+   position, or when Lisp waits for input with none left, as after
+   scrolling at the end of a buffer.  This does not depend on the
+   command that scrolls.  */
+
+static struct scroll_wait_log mac_scroll_waits;
+
+/* The window of the wait in progress, and where it was shown.  */
+static Lisp_Object mac_scroll_wait_window;
+static Lisp_Object mac_scroll_wait_buffer;
+static ptrdiff_t mac_scroll_wait_start;
+static int mac_scroll_wait_vscroll;
+
+/* Called with Lisp access for a scroll event over WINDOW that is about
+   to be stored, which stands for EVENTS events, the first from uptime
+   FIRST, and PIXELS pixels in all.  */
+
+void
+mac_scroll_wait_begin (Lisp_Object window, double first, int events,
+		       double pixels)
+{
+  if (!mac_log_scroll_waits || !WINDOW_LIVE_P (window) || pixels == 0)
+    return;
+
+  struct window *w = XWINDOW (window);
+
+  if (!mac_scroll_waits.active)
+    {
+      mac_scroll_wait_window = window;
+      mac_scroll_wait_buffer = w->contents;
+      mac_scroll_wait_start = marker_position (w->start);
+      mac_scroll_wait_vscroll = w->vscroll;
+    }
+  scroll_wait_add (&mac_scroll_waits, first, events, pixels,
+		   window_box_height (w));
+}
+
+static void
+mac_scroll_wait_finish (void)
+{
+  if (mac_log_scroll_waits)
+    scroll_wait_end (&mac_scroll_waits, mac_system_uptime ());
+  mac_scroll_waits.active = false;
+  mac_scroll_wait_window = mac_scroll_wait_buffer = Qnil;
+}
+
+/* Redisplay has updated a frame.  */
+
+static void
+mac_scroll_wait_redisplayed (void)
+{
+  if (!mac_scroll_waits.active)
+    return;
+
+  if (WINDOW_LIVE_P (mac_scroll_wait_window))
+    {
+      struct window *w = XWINDOW (mac_scroll_wait_window);
+
+      if (EQ (w->contents, mac_scroll_wait_buffer)
+	  && marker_position (w->start) == mac_scroll_wait_start
+	  && w->vscroll == mac_scroll_wait_vscroll)
+	return;
+    }
+  mac_scroll_wait_finish ();
+}
+
+/* The main Lisp thread is about to wait for a file descriptor.  */
+
+void
+mac_scroll_wait_idle (void)
+{
+  /* `waiting_for_input' is false in `accept-process-output'.  */
+  if (mac_scroll_waits.active && main_thread_p (current_thread)
+      && waiting_for_input && !kbd_buffer_events_waiting ())
+    mac_scroll_wait_finish ();
+}
+
+DEFUN ("mac-scroll-wait-data", Fmac_scroll_wait_data, Smac_scroll_wait_data,
+       0, 1, 0,
+       doc: /* Return how long scroll events have waited for Lisp.
+The value is (COUNTS . WAITS).  COUNTS lists the number of waits of up
+to 16, 50, 100, 250 and 1000 ms and of longer ones.  WAITS has an element
+\(SECONDS EVENTS PIXELS HEIGHT) for each of the latest waits over 50 ms,
+newest first: how long the window stood still, how many scroll events
+arrived meanwhile, how far they would have scrolled, and the height of
+the window's text.  Non-nil RESET also clears the data.
+Emacs records only while `mac-log-scroll-waits' is non-nil.  */)
+  (Lisp_Object reset)
+{
+  Lisp_Object counts = Qnil, waits = Qnil;
+  uintmax_t n = mac_scroll_waits.nlong;
+
+  for (int i = SCROLL_WAIT_CLASSES - 1; i >= 0; i--)
+    counts = Fcons (make_uint (mac_scroll_waits.counts[i]), counts);
+  for (uintmax_t i = n > SCROLL_WAIT_LOG_SIZE ? n - SCROLL_WAIT_LOG_SIZE : 0;
+       i < n; i++)
+    {
+      struct scroll_wait *wait
+	= &mac_scroll_waits.entries[i % SCROLL_WAIT_LOG_SIZE];
+
+      waits = Fcons (list4 (make_float (wait->seconds),
+			    make_uint (wait->events),
+			    make_float (wait->pixels),
+			    make_fixnum (wait->height)),
+		     waits);
+    }
+  if (!NILP (reset))
+    mac_scroll_waits = (struct scroll_wait_log) { .active = false };
+
+  return Fcons (counts, waits);
+}
+
 /* This function is called from various places in xdisp.c
    whenever a complete update has been performed.  */
 
@@ -1596,6 +1712,7 @@ mac_frame_up_to_date (struct frame *f)
       unblock_input ();
 #endif
       FRAME_MOUSE_UPDATE (f);
+      mac_scroll_wait_redisplayed ();
     }
 }
 
@@ -6805,6 +6922,7 @@ syms_of_macterm (void)
   defsubr (&Smac_loop_test_schedule);
   defsubr (&Smac_loop_test_results);
   defsubr (&Smac_loop_uptime);
+  defsubr (&Smac_scroll_wait_data);
   defsubr (&Smac_frame_fullscreen_serial);
 
   DEFSYM (Qcontrol, "control");
@@ -6874,6 +6992,15 @@ syms_of_macterm (void)
   DEFSYM (Qmac_map_system_symbol, "mac-map-system-symbol");
 
   staticpro (&x_display_rdb_list);
+  mac_scroll_wait_window = Qnil;
+  staticpro (&mac_scroll_wait_window);
+  mac_scroll_wait_buffer = Qnil;
+  staticpro (&mac_scroll_wait_buffer);
+
+  DEFVAR_BOOL ("mac-log-scroll-waits", mac_log_scroll_waits,
+    doc: /* Non-nil means record how long scroll events wait for Lisp.
+See `mac-scroll-wait-mode' and `mac-scroll-wait-data'.  */);
+  mac_log_scroll_waits = false;
   x_display_rdb_list = Qnil;
 
   /* We don't yet support this, but defining this here avoids whining

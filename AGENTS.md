@@ -37,6 +37,7 @@ macOS 27 and later.
 |---|---|
 | Edit the event loop, windows, menus, scrolling or text input | `docs/mac-event-loop.md` |
 | Run Lisp in a background thread, or edit `thread*.c` | `docs/background-threads.md` |
+| Change how packages are upgraded in the background | `docs/background-packages.md` |
 | Start performance work | `docs/nemesis-performance-roadmap.md` (measurements, item status) |
 | Take or change a planning ticket | `.wayfinder/README.md`, `CONTEXT.md` (vocabulary) |
 | Configure or install | `README.md`, `README-mac` |
@@ -74,6 +75,7 @@ starts only if the trigger in its ticket is met.
 | Rope code, or C code that reads or writes buffer text | the above, `test/manual/rope/check.sh` and `make -C test src/rope-tests` |
 | `treesit*.c` | `make -C test src/treesit-tests src/treesit_budget-tests` |
 | `thread*.c`, `callproc.c`, `maybe_quit_or_yield` callers | `make -C test src/thread_yield-tests src/thread-tests src/callproc-tests` |
+| `background-job.el`, `magit-background.el` | their tests; `docs/background-threads.md` says how to give them Magit |
 | Display wrapping (`xdisp.c`, `indent.c`, `wrapmap.c`) | `test/manual/wrap-cache/check.py` and live scrolling |
 | `macmenu.c` | `test/manual/mac-menu/check.py`, then the menu scenarios |
 | `macappkit.m`, `macterm.c` | `test/manual/mac-app-loop/run-scenarios.sh`, then an interactive check |
@@ -84,8 +86,9 @@ the CI build.  Say plainly which GUI checks were not run.  CI does not
 run `make check`.
 
 Read the summary of a test run, not only its exit status.  The tree-sitter
-tests skip when the `json` grammar is missing, and the rope tests skip in a
-build without `--with-rope`, so a run that passes may have tested nothing.
+tests skip when the `json` grammar is missing, the rope tests skip in a build
+without `--with-rope`, and the background job tests skip without threads, so a
+run that passes may have tested nothing.
 
 ## Build Commands
 
@@ -126,8 +129,8 @@ code, and runs the batch tests.  It does not compile any `mac*.[cm]` file.
 ```bash
 apt-get install autoconf texinfo libncurses-dev libtree-sitter-dev libxml2-dev
 ./autogen.sh
-CFLAGS="-O1 -g" ./configure --without-all --without-x --with-rope \
-  --with-tree-sitter --with-xml2 --enable-checking=yes,glyphs
+CFLAGS="-O1 -g" ./configure --without-all --without-x --with-threads \
+  --with-rope --with-tree-sitter --with-xml2 --enable-checking=yes,glyphs
 make -j$(nproc)
 ```
 
@@ -204,6 +207,7 @@ sh test/manual/rope/check.sh             # rope edits and invariants; ASan/UBSan
 sh test/manual/macmetal/check.sh         # offscreen Metal blending; macOS GPU
 python3 test/manual/wrap-cache/check.py  # cache validity and lifecycle; ASan/UBSan
 python3 test/manual/mac-menu/check.py    # menu-bar snapshot table
+sh test/manual/scroll-wait/check.sh      # log of scroll waits; ASan/UBSan
 ```
 
 All but the Metal check also run on Linux.  The Metal check needs a visible
@@ -241,7 +245,11 @@ Other platforms use `HAVE_NS`, `HAVE_X11`, `HAVE_NTGUI` and `HAVE_ANDROID`.
 - `thread_yield.c` — background Lisp threads that give way to the main thread
 
 **Lisp:**
+- `lisp/background-job.el` — run a function on a copy of a buffer's text in a background thread
+- `lisp/background-package.el` — the `:background` keyword of `use-package`
+- `lisp/stall-log.el` — records which commands, timers and functions block the UI
 - `lisp/term/mac-win.el` — mac window initialization, keybindings, Apple event handlers
+- `lisp/emacs-lisp/package-background.el` — package upgrades in worker processes
 
 **App bundle:**
 - `mac/Emacs.app/` — application bundle structure and resources
