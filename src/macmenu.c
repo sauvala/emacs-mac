@@ -724,6 +724,20 @@ menu_items_equivalent_p (Lisp_Object *previous, int previous_used,
   return true;
 }
 
+/* Whether Emacs has been idle for so long that the idle timer that
+   updates menu bars is due or has run.  */
+
+static bool
+menu_bar_update_timer_due_p (void)
+{
+  Lisp_Object idle = Fcurrent_idle_time ();
+
+  return (!NILP (idle)
+	  && (!NUMBERP (Vmac_menu_bar_update_delay)
+	      || (XFLOATINT (Vmac_menu_bar_update_delay)
+		  <= XFLOATINT (Ffloat_time (idle)))));
+}
+
 /* Set the contents of the menubar widgets of frame F.  */
 
 void
@@ -747,8 +761,13 @@ set_frame_menubar (struct frame *f, bool deep_p)
      only note that an update is due and keep the installed menus:
      `mac-update-pending-menu-bars' does it from an idle timer.  Menus
      opened while Lisp is busy are stale meanwhile; selections are
-     revalidated when executed (D5).  */
-  if (!deep_p && menubar_widget && NILP (Fcurrent_idle_time ()))
+     revalidated when executed (D5).
+
+     Redisplay also runs between two keys, for timers and process
+     output.  Emacs counts as idle then, but the next key would have to
+     wait for the update, so leave it to the timer until the timer has
+     run.  It runs once per idle period, hence no postponing after.  */
+  if (!deep_p && menubar_widget && !menu_bar_update_timer_due_p ())
     {
       f->output_data.mac->menu_bar_deep_pending = true;
       return;
@@ -1550,6 +1569,14 @@ syms_of_macmenu (void)
 Each element should be a unibyte string in UTF-8.  The special value t
 means not to recalculate help topics.  */);
   Vmac_help_topics = Qt;
+
+  DEFVAR_LISP ("mac-menu-bar-update-delay", Vmac_menu_bar_update_delay,
+    doc: /* Seconds of idle time before a changed menu bar is updated.
+An update blocks input for tens of milliseconds, so this should be longer
+than the usual pause between two keys.  A menu that is opened earlier is
+updated by itself first.  Emacs reads this when it sets up the window
+system, so set it in the early init file.  */);
+  Vmac_menu_bar_update_delay = make_float (0.5);
 
   DEFVAR_BOOL ("mac-popup-menu-add-contextual-menu",
 	       mac_popup_menu_add_contextual_menu,
