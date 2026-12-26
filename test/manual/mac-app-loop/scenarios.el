@@ -389,8 +389,8 @@ loop the answers are live again."
 The begin and end notifications are sent by the `menu-tracking' action.
 Expect the new loop to keep the tracked root menu (same count and
 generation, a \"menu fill deferred while tracking\" record) and to
-install the new top-level menu within the idle timer's 0.2 s after
-tracking ends."
+install the new top-level menu once tracking ends, which queues a
+`mac-menu-bar-refresh' event instead of waiting for the idle timer."
   (mac-loop-scenario--install-looptest-menu)
   (mac-loop-test-schedule
    '((0.3 menu-tracking 1) (1.2 menu-tracking 2) (1.5 menu-tracking 0)
