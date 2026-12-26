@@ -11,7 +11,7 @@
                    :second-live :frames :ticks :thread-alive :during
                    :delete-frame-count :quit-count :subtitles
                    :count :busy2 :messages :pass :checks
-                   :delays :size :phases :changed :momentum-changed :total))
+                   :delays :key-window :stages :size :phases :changed :momentum-changed :total))
         (when (plist-member r k)
           (princ (format " %s=%S" k (plist-get r k)))))
       (terpri))))
