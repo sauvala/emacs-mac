@@ -534,6 +534,16 @@ add_non_keyboard_read_fd (int fd, fd_callback func, void *data)
   fd_callback_info[fd].flags &= ~KEYBOARD_FD;
 }
 
+/* Fork-local, for thread_yield.c.  Like add_non_keyboard_read_fd, but
+   only the main thread waits for FD.  */
+
+void
+add_main_thread_read_fd (int fd, fd_callback func)
+{
+  add_non_keyboard_read_fd (fd, func, NULL);
+  fd_callback_info[fd].thread = XTHREAD (Vmain_thread);
+}
+
 static void
 add_process_read_fd (int fd)
 {
