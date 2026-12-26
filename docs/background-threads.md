@@ -79,6 +79,8 @@ overlays belong to the hidden buffer until that moment.
   command that is missing from the list feels like a freeze, so add it.
 - **When in doubt, refresh normally**: remote repositories, sections that
   other packages insert, and a Magit without the internals that this uses.
+  For the last two, a message says so once.  MELPA has `magit-section` as a
+  package of its own, in another directory than Magit.
 - Lisp that calls `magit-refresh` or `magit-status-setup-buffer` and then
   reads the buffer needs `magit-background-wait` first.
 
@@ -88,6 +90,8 @@ they are skipped:
 ```bash
 make -C test lisp/magit-background-tests EMACS_EXTRAOPT="-L DIR -L DIR..."
 ```
+
+Run them with the packages from MELPA too, not only with a Git clone of Magit.
 
 ## Rules for code in a preemptible thread
 

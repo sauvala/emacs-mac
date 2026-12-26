@@ -24,6 +24,9 @@
 ;;
 ;;   make -C test lisp/magit-background-tests \
 ;;     EMACS_EXTRAOPT="-L .../magit/lisp -L .../transient/lisp ..."
+;;
+;; Also run them with packages from MELPA, which has magit-section in a
+;; directory of its own.
 
 ;;; Code:
 
@@ -356,6 +359,34 @@
         (should (magit-background-wait))
         (should (equal before (funcall modified)))))))
 
+(ert-deftest magit-background-package-layouts ()
+  "Magit is recognized in one directory, and in two as MELPA has it."
+  (skip-unless (featurep 'magit))
+  (let ((files (cl-loop for (file . _) in load-history
+                        when (stringp file)
+                        when (string-match-p "/magit-section\\.elc?\\'" file)
+                        collect file))
+        (symbol-file (symbol-function 'symbol-file)))
+    (should files)
+    (dolist (directory '("/elpa/magit-1/" "/elpa/magit-section-1/"))
+      (cl-letf (((symbol-function 'symbol-file)
+                 (lambda (symbol &rest args)
+                   (when-let* ((file (apply symbol-file symbol args)))
+                     (cond ((member file files)
+                            (concat directory "magit-section.el"))
+                           ((string-search "/magit" file)
+                            (concat "/elpa/magit-1/"
+                                    (file-name-nondirectory file)))
+                           (t file))))))
+        (dolist (hook '( magit-status-sections-hook
+                         magit-status-headers-hook
+                         magit-section-set-visibility-hook))
+          (should-not (magit-background--foreign-function hook)))
+        (let ((magit-status-sections-hook '(ignore)))
+          (should (eq (magit-background--foreign-function
+                       'magit-status-sections-hook)
+                      'ignore)))))))
+
 (defun magit-background-tests--fail ()
   (when magit-background--drawing
     (error "Only fails in the background"))
@@ -368,14 +399,24 @@
     (let ((magit-status-sections-hook
            (append magit-status-sections-hook
                    '(magit-background-tests--fail))))
-      (magit-refresh)
-      (should-not magit-background--job)
-      (should (string-search "Drawn normally" (buffer-string))))
+      (setq magit-background--reported nil)
+      (ert-with-message-capture messages
+        (dotimes (_ 2)
+          (magit-refresh)
+          (should-not magit-background--job)
+          (should (string-search "Drawn normally" (buffer-string))))
+        ;; The user is told why, once.
+        (should (= (length (seq-filter
+                            (lambda (line)
+                              (string-search "magit-background-tests--fail"
+                                             line))
+                            (split-string messages "\n")))
+                   1))))
     (let ((buffer (current-buffer)) (hook magit-status-sections-hook))
       (unwind-protect
           (cl-letf (((symbol-function
-                      'magit-background--magit-functions-p)
-                     #'always))
+                      'magit-background--foreign-function)
+                     #'ignore))
             ;; The thread does not see a `let' binding.
             (set-default-toplevel-value
              'magit-status-sections-hook

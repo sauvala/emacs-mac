@@ -36,6 +36,7 @@
 ;; - Whatever is not known to be safe is refreshed as usual: buffers other
 ;;   than the status buffer, remote repositories, sections inserted by
 ;;   other packages, and versions of Magit that lack what this file needs.
+;;   For the last two, a message says so once.
 
 ;;; Code:
 
@@ -158,36 +159,73 @@ commands that do not act on what the buffer shows."
 
 ;;; What can be refreshed in the background
 
-(defun magit-background--magit-functions-p (hook)
-  "Return non-nil if every function on HOOK is part of Magit."
-  (let ((directory (file-name-directory
-                    (or (symbol-file 'magit-refresh-buffer 'defun) "")))
+(defun magit-background--foreign-function (hook)
+  "Return a function on HOOK that is not part of Magit, or nil."
+  (let ((directories
+         ;; MELPA has magit-section as a package of its own.
+         (mapcar (lambda (function)
+                   (file-name-directory (or (symbol-file function 'defun) "")))
+                 '(magit-refresh-buffer magit-current-section)))
         (functions (and (boundp hook) (symbol-value hook))))
+    (when (functionp functions)
+      (setq functions (list functions)))
     (when (memq t functions)
       (setq functions (append (remq t functions) (default-value hook))))
-    (seq-every-p (lambda (function)
-                   (and (symbolp function)
-                        (when-let* ((file (symbol-file function 'defun)))
-                          (equal (file-name-directory file) directory))))
-                 (if (functionp functions) (list functions) functions))))
+    (seq-find (lambda (function)
+                (not (and (symbolp function)
+                          (when-let* ((file (symbol-file function 'defun)))
+                            (member (file-name-directory file)
+                                    directories)))))
+              functions)))
+
+(defun magit-background--obstacle (created)
+  "Return why not to refresh the current buffer in the background.
+The value is nil if nothing prevents that, t if it is not meant to be
+done, or a string that says what the user might not expect.  CREATED is
+non-nil if the buffer is new."
+  (cond
+   ((or magit-background--foreground
+        (not (eq major-mode 'magit-status-mode))
+        (not (eq (current-thread) main-thread))
+        (file-remote-p default-directory)
+        ;; This hook expects to find the finished buffer.
+        (and created (bound-and-true-p magit-post-create-buffer-hook)))
+    t)
+   ((not (fboundp 'thread-set-preemptible))
+    "this Emacs has no preemptible threads")
+   ((when-let* ((missing (or (seq-find (lambda (function)
+                                         (not (fboundp function)))
+                                       magit-background--needed-functions)
+                             (seq-find (lambda (variable)
+                                         (not (boundp variable)))
+                                       magit-background--needed-variables))))
+      (format "this version of Magit lacks `%s'" missing)))
+   ;; These run while the buffer is drawn.
+   ((seq-some (lambda (hook)
+                (when-let* ((function
+                             (magit-background--foreign-function hook)))
+                  (format "`%s' contains %s, which is not part of Magit"
+                          hook (if (symbolp function)
+                                   (format "`%s'" function)
+                                 "a function"))))
+              '( magit-status-sections-hook magit-status-headers-hook
+                 magit-insert-section-hook magit-diff-wash-diffs-hook
+                 magit-section-set-visibility-hook)))))
+
+(defvar magit-background--reported nil
+  "The obstacles that the user has been told about.")
 
 (defun magit-background--usable-p (created)
   "Return non-nil if the current buffer can be refreshed in the background.
+If the user might not expect that it cannot, say why, but only once.
 CREATED is non-nil if the buffer is new."
-  (and (not magit-background--foreground)
-       (eq major-mode 'magit-status-mode)
-       (eq (current-thread) main-thread)
-       (fboundp 'thread-set-preemptible)
-       (not (file-remote-p default-directory))
-       ;; This hook expects to find the finished buffer.
-       (not (and created (bound-and-true-p magit-post-create-buffer-hook)))
-       (seq-every-p #'fboundp magit-background--needed-functions)
-       (seq-every-p #'boundp magit-background--needed-variables)
-       ;; These run while the buffer is drawn.
-       (seq-every-p #'magit-background--magit-functions-p
-                    '( magit-status-sections-hook magit-status-headers-hook
-                       magit-insert-section-hook magit-diff-wash-diffs-hook
-                       magit-section-set-visibility-hook))))
+  (let ((obstacle (magit-background--obstacle created)))
+    (when (and (stringp obstacle)
+               (not (member obstacle magit-background--reported)))
+      (push obstacle magit-background--reported)
+      (message "Magit does not refresh in the background because %s"
+               obstacle))
+    (not obstacle)))
 
 ;;; Drawing
 
