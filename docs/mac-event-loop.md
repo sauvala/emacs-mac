@@ -136,4 +136,15 @@ screen-recording permission.  They are not interactive acceptance:
 - Scripted drags are slower than real trackpad drags; use 8 ms steps to
   expose races.
 
+`first-key-quiet` and `first-key-busy` time the first keys of a process,
+because `thread-preemptible` once showed about 45 ms for the first key and
+2.5 ms or more for later ones.  `:stages` gives `(LATE SEND RUN)` in
+milliseconds for each key.  If only the first key of the process is slow,
+`LATE` points to the test's own timer, `SEND` to AppKit's event queue, and
+`RUN` to AppKit's key handling or Emacs.  If the first key of each busy round
+is slow, look at the lock handoff in `thread_yield.c`.  In a Linux terminal
+the whole path takes under 1 ms for the first key, with or without a busy
+thread.  `:key-window` tells whether Emacs could become active; if not, keys
+bypass the menu and the input method.
+
 Pass absolute paths to `-l` when launching the bundle directly.
