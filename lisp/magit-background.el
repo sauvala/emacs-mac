@@ -35,8 +35,8 @@
 ;; - The background Git commands do not lock the repository's index.
 ;; - Whatever is not known to be safe is refreshed as usual: buffers other
 ;;   than the status buffer, remote repositories, sections inserted by
-;;   other packages, and versions of Magit that lack what this file needs.
-;;   For the last two, a message says so once.
+;;   packages other than Forge, and versions of Magit that lack what this
+;;   file needs.  For the last two, a message says so once.
 
 ;;; Code:
 
@@ -97,6 +97,22 @@ Any other command first waits until the refresh is done.  Only add
 commands that do not act on what the buffer shows."
   :type '(repeat function)
   :version "32.1")
+
+(defcustom magit-background-safe-functions
+  '(forge-insert-pullreqs forge-insert-issues forge-insert-discussions)
+  "Functions of other packages that may draw parts of a status buffer.
+Magit refreshes a status buffer in the background only if every function
+on hooks such as `magit-status-sections-hook' is part of Magit or listed
+here.
+
+These functions run in a thread, between whose function calls the main
+thread can run, and in another buffer than the status buffer.  Only add
+a function that does not depend on the selected window, and does not
+temporarily change anything global other than variables."
+  :type '(repeat function)
+  :version "32.1")
+
+(defvar inhibit-thread-preemption)
 
 ;; What this file uses of Magit.
 
@@ -171,7 +187,8 @@ commands that do not act on what the buffer shows."
 ;;; What can be refreshed in the background
 
 (defun magit-background--foreign-function (hook)
-  "Return a function on HOOK that is not part of Magit, or nil."
+  "Return a function on HOOK that might not be safe in a thread, or nil.
+Those of Magit and `magit-background-safe-functions' are safe."
   (let ((directories
          ;; MELPA has magit-section as a package of its own.
          (mapcar (lambda (function)
@@ -184,9 +201,10 @@ commands that do not act on what the buffer shows."
       (setq functions (append (remq t functions) (default-value hook))))
     (seq-find (lambda (function)
                 (not (and (symbolp function)
-                          (when-let* ((file (symbol-file function 'defun)))
-                            (member (file-name-directory file)
-                                    directories)))))
+                          (or (memq function magit-background-safe-functions)
+                              (when-let* ((file (symbol-file function 'defun)))
+                                (member (file-name-directory file)
+                                        directories))))))
               functions)))
 
 (defun magit-background--obstacle (created)
@@ -215,7 +233,8 @@ non-nil if the buffer is new."
    ((seq-some (lambda (hook)
                 (when-let* ((function
                              (magit-background--foreign-function hook)))
-                  (format "`%s' contains %s, which is not part of Magit"
+                  (format "`%s' contains %s, which is not in \
+`magit-background-safe-functions'"
                           hook (if (symbolp function)
                                    (format "`%s'" function)
                                  "a function"))))
@@ -247,7 +266,10 @@ The value is an alist."
                 (and (consp local)
                      (or (memq (car local) '( process-environment exec-path
                                               header-line-format))
-                         (string-prefix-p "magit-" (symbol-name (car local))))
+                         ;; Forge keeps the repository and the filters for
+                         ;; its lists in such variables.
+                         (string-match-p (rx bos (or "magit-" "forge-"))
+                                         (symbol-name (car local))))
                      (not (eq (car local) 'magit--default-directory))))
               (buffer-local-variables buffer)))
 
@@ -294,6 +316,19 @@ That locks the index, and `git diff' and `git status' do without it."
   (if (and magit-background--drawing
            (equal (flatten-tree args) '("update-index" "--refresh")))
       0
+    (apply function args)))
+
+;; Some functions replace the definition of another function while they
+;; run.  The main thread would see that, unlike a variable bound by `let'.
+(defconst magit-background--atomic-functions
+  '(closql--closql-object-p forge--insert-pullreq-commits)
+  "Functions during which a drawing thread does not give way.")
+
+(defun magit-background--atomically (function &rest args)
+  "Call FUNCTION with ARGS, without giving way if this thread draws."
+  (if magit-background--drawing
+      (let ((inhibit-thread-preemption t))
+        (apply function args))
     (apply function args)))
 
 ;;; Refreshing
@@ -383,6 +418,9 @@ LOCALS are the local variables that TWIN had before it was drawn, and
 FOLDS is the value of `magit-background--folds' at that time.  CREATED
 and KEYS are the arguments of `magit-refresh-buffer', of which this does
 the last part."
+  ;; Do this first.  If the region is active in a hunk, Magit returns
+  ;; positions that it cannot restore.
+  (deactivate-mark)
   (let* ((window (get-buffer-window nil t))
          (magit--refreshing-buffer-p t)
          (inhibit-read-only t)
@@ -395,7 +433,6 @@ the last part."
                        (unless (eq now hidden)
                          (cons (magit-section-ident section) now))))
                    folds)))
-    (deactivate-mark)
     (mapc #'delete-overlay magit-section-highlight-overlays)
     (mapc #'delete-overlay magit-section-selection-overlays)
     (buffer-swap-text twin)
@@ -501,13 +538,17 @@ You can turn this on before Magit is loaded."
     (advice-add 'magit-refresh-buffer :around
                 #'magit-background--refresh-buffer)
     (advice-add 'magit-git-exit-code :around
-                #'magit-background--git-exit-code))
+                #'magit-background--git-exit-code)
+    (dolist (function magit-background--atomic-functions)
+      (advice-add function :around #'magit-background--atomically)))
    (t
     (dolist (buffer (buffer-list))
       (when (buffer-local-value 'magit-background--job buffer)
         (magit-background-wait buffer)))
     (advice-remove 'magit-refresh-buffer #'magit-background--refresh-buffer)
-    (advice-remove 'magit-git-exit-code #'magit-background--git-exit-code))))
+    (advice-remove 'magit-git-exit-code #'magit-background--git-exit-code)
+    (dolist (function magit-background--atomic-functions)
+      (advice-remove function #'magit-background--atomically)))))
 
 (setf (alist-get 'magit-background--job minor-mode-alist)
       '(" Refreshing"))

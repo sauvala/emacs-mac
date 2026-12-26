@@ -27,6 +27,10 @@
 ;;
 ;; Also run them with packages from MELPA, which has magit-section in a
 ;; directory of its own.
+;;
+;; The test of Forge is skipped unless Forge and its dependencies are in
+;; `load-path' too.  All tests use an empty Forge database of their own,
+;; never that of the user.
 
 ;;; Code:
 
@@ -34,11 +38,23 @@
 (require 'ert-x)
 (require 'magit-background)
 (require 'magit nil t)
+(require 'forge nil t)
 
+(defvar forge--buffer-topics-spec)
+(defvar forge-database-file)
 (defvar magit-create-buffer-hook)
 (defvar magit-display-buffer-noselect)
 (defvar magit-section-highlight-overlays)
 (defvar magit-status-sections-hook)
+(declare-function closql-insert "ext:closql" (db obj &optional replace))
+(declare-function emacsql-close "ext:emacsql" (connection))
+(declare-function forge--identify-repo "ext:forge-client"
+                  (class host owner name))
+(declare-function forge--object-id "ext:forge-core" (class &rest args))
+(declare-function forge--topics-spec "ext:forge-topic" (&rest slots))
+(declare-function forge-db "ext:forge-db" (&optional livep))
+(declare-function forge-github-repository "ext:forge-github" (&rest slots))
+(declare-function forge-sql "ext:forge-db" (sql &rest args))
 (declare-function magit-get-mode-buffer "ext:magit-mode" (mode))
 (declare-function magit-refresh "ext:magit-mode" ())
 (declare-function magit-section-toggle "ext:magit-section" (section))
@@ -63,6 +79,11 @@
   (magit-background-tests--git "add" "b")
   (magit-background-tests--write "untracked" "x"))
 
+(defun magit-background-tests--forge-close ()
+  "Close the database of Forge if it is open."
+  (when-let* ((db (forge-db t)))
+    (emacsql-close db)))
+
 (defmacro magit-background-tests--with-repository (&rest body)
   "Run BODY in a new repository, with the mode turned on."
   (declare (indent 0) (debug t))
@@ -85,10 +106,20 @@
          (magit-background-tests--write "b" "1" "2" "3")
          (magit-background-tests--git "add" ".")
          (magit-background-tests--git "commit" "-qm" "First commit")
+         (when (featurep 'forge)
+           (magit-background-tests--forge-close)
+           (setq forge-database-file
+                 (expand-file-name ".git/forge.sqlite")))
          (magit-background-mode 1)
          (unwind-protect
-             (save-window-excursion ,@body)
+             (ert-with-message-capture messages
+               (save-window-excursion ,@body)
+               ;; Errors after the text was swapped in end up here.
+               (should-not (string-search "Background job callback"
+                                          messages)))
            (magit-background-mode -1)
+           (when (featurep 'forge)
+             (magit-background-tests--forge-close))
            (dolist (buffer (buffer-list))
              (when (with-current-buffer buffer (derived-mode-p 'magit-mode))
                (kill-buffer buffer))))))))
@@ -452,6 +483,100 @@
             (should (magit-background-wait buffer))
             (should (string-search "Drawn normally" (buffer-string))))
         (set-default-toplevel-value 'magit-status-sections-hook hook)))))
+
+;;; Forge
+
+(defun magit-background-tests--forge-topics (count)
+  "Let Forge track the current repository, with COUNT topics of each kind."
+  (magit-background-tests--git "remote" "add" "origin"
+                               "https://github.com/owner/name.git")
+  (let* ((db (forge-db))
+         (id (car (forge--identify-repo :stub "github.com" "owner" "name")))
+         (repository (forge-github-repository
+                      :id id :forge "github.com" :owner "owner" :name "name"
+                      :apihost "api.github.com" :githost "github.com"
+                      :remote "origin")))
+    (closql-insert db repository)
+    (eieio-oset repository 'condition :tracked)
+    (eieio-oset repository 'discussions-p t)
+    (forge-sql [:insert-into label :values $v1]
+               (vector id "L" "bug" "d73a4a" "Broken"))
+    (cl-loop
+     for (class labels . slots) in
+     '((forge-issue issue-label)
+       (forge-pullreq pullreq-label :merged nil :base-ref "main"
+                      :base-repo "owner/name" :head-ref "topic"
+                      :head-repo "other/name" :draft-p nil)
+       (forge-discussion discussion-label :category nil :answer nil))
+     for offset from 1
+     do (dotimes (i count)
+          (let* ((number (+ (* 3 i) offset))
+                 (topic (forge--object-id class repository number)))
+            (closql-insert
+             db (apply class :id topic :repository id :number number
+                       :state 'open :status 'unread :author "someone"
+                       :title (format "Räksmörgås %d" number)
+                       :slug (format "#%d" number)
+                       :created "2020-01-01T00:00:00Z"
+                       :updated "2020-01-01T00:00:00Z"
+                       :closed nil :locked-p nil :body "Text" slots))
+            (forge-sql [:insert-into $i1 :values $v2]
+                       labels (vector topic "L")))))))
+
+(ert-deftest magit-background-forge ()
+  "The sections of Forge are drawn in the background."
+  (skip-unless (and (featurep 'forge) (sqlite-available-p)))
+  (magit-background-tests--with-repository
+    (magit-background-tests--forge-topics 20)
+    (magit-background-tests--git "update-ref" "refs/remotes/origin/main"
+                                 "HEAD")
+    (magit-background-tests--change)
+    (magit-background-tests--git "commit" "-qm" "Proposed change")
+    ;; The commits of the newest pull request.
+    (magit-background-tests--git "update-ref" "refs/pullreqs/59" "HEAD")
+    (magit-background-tests--open)
+    (magit-background-tests--compare)
+    ;; Open the lists after a refresh in the background, which has put off
+    ;; to draw their contents.
+    (dolist (type '(pullreqs issues discussions))
+      (let ((list (magit-background-tests--section type)))
+        (should list)
+        (magit-section-show list)
+        (should (= (length (slot-value list 'children)) 20))))
+    (should (string-search "Räksmörgås 59 bug" (buffer-string)))
+    (magit-background-tests--compare)
+    (let ((pullreq (magit-background-tests--section 'pullreq)))
+      (magit-section-show pullreq)
+      (should (magit-background-tests--section 'commit pullreq)))
+    (magit-background-tests--compare)
+    (should (magit-background-tests--section
+             'commit (magit-background-tests--section 'pullreq)))
+    ;; The filters are local to the buffer.
+    (setq forge--buffer-topics-spec (forge--topics-spec :type 'issue :limit 5))
+    (magit-background-tests--compare)
+    (should-not (magit-background-tests--section 'pullreqs))
+    (should (= (length (slot-value (magit-background-tests--section 'issues)
+                                   'children))
+               5))))
+
+(ert-deftest magit-background-forge-redefinitions ()
+  "The main thread does not see functions that Forge replaces for a moment."
+  (skip-unless (and (featurep 'forge) (sqlite-available-p)))
+  (magit-background-tests--with-repository
+    (magit-background-tests--forge-topics 20)
+    (magit-background-tests--open)
+    (dolist (type '(pullreqs issues discussions))
+      (magit-section-show (magit-background-tests--section type)))
+    (let* ((functions '(eieio--full-class-object magit-cancel-section))
+           (definitions (mapcar #'symbol-function functions))
+           (count 0))
+      (magit-refresh)
+      (should magit-background--job)
+      (while magit-background--job
+        (accept-process-output nil 0.0001)
+        (cl-incf count)
+        (should (equal (mapcar #'symbol-function functions) definitions)))
+      (should (> count 10)))))
 
 (provide 'magit-background-tests)
 
