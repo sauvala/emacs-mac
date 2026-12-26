@@ -78,14 +78,24 @@ overlays belong to the hidden buffer until that moment.
   act on something else than what the user saw.  A movement or scrolling
   command that is missing from the list feels like a freeze, so add it.
 - **When in doubt, refresh normally**: remote repositories, sections that
-  other packages insert, and a Magit without the internals that this uses.
+  other packages insert, unless they are in `magit-background-safe-functions`,
+  and a Magit without the internals that this uses.
   For the last two, a message says so once.  MELPA has `magit-section` as a
   package of its own, in another directory than Magit.
+- **Forge's sections are drawn in the thread too.**  Each query is one
+  primitive that holds the global lock, and results are new objects, so the
+  shared database connection is safe.  The hidden buffer needs Forge's local
+  variables, or the filters for topics are lost.  `closql--closql-object-p`
+  and `forge--insert-pullreq-commits` replace the global definition of another
+  function while they run, so the thread does not give way during those
+  (`magit-background--atomic-functions`).  Look for `cl-letf` on
+  `symbol-function` before you declare another package's function safe.
 - Lisp that calls `magit-refresh` or `magit-status-setup-buffer` and then
   reads the buffer needs `magit-background-wait` first.
 
 To run the tests, put Magit and its dependencies in `load-path`; otherwise
-they are skipped:
+they are skipped.  Those for Forge also need Forge, and use a database of their
+own:
 
 ```bash
 make -C test lisp/magit-background-tests EMACS_EXTRAOPT="-L DIR -L DIR..."
