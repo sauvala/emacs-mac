@@ -49,7 +49,10 @@ Keep this list current; these are the lines to re-apply after a merge.
 ## Measurements
 
 Linux x86-64, GCC 13, `-O2`, batch mode, 2026-12-25.  Total ms / longest step
-in ms.  **Nothing has been measured on macOS or with a GUI.**
+in ms.  Nothing has been measured with a GUI.  **On macOS the pauses are
+longer:** on a GitHub runner on 2026-12-26 the changed igc took 64 / 315 for
+conses and 47 / 171 for stores into old objects.  The macOS igc workflow
+compares generation sizes there.
 
 `test/manual/igc-bench/igc-bench.el`, 500,000 live lists:
 
