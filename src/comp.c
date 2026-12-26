@@ -5582,6 +5582,25 @@ LATE-LOAD has to be non-nil when loading for deferred compilation.  */)
   return load_comp_unit (comp_u, false, !NILP (late_load));
 }
 
+DEFUN ("comp--preopen-eln", Fcomp__preopen_eln, Scomp__preopen_eln, 1, 1, 0,
+       doc: /* Open native code file FILENAME and close it, without running it.
+Return non-nil if that worked.
+
+macOS checks the code signature of a new file when a process first maps
+it, which takes more than 100 ms, and then remembers the result for all
+processes.  A process that compiles a file calls this at the end, so
+that the session that loads the file does not have to wait.  */)
+  (Lisp_Object filename)
+{
+  CHECK_STRING (filename);
+  Lisp_Object encoded = ENCODE_FILE (Fexpand_file_name (filename, Qnil));
+  dynlib_handle_ptr handle = dynlib_open_for_eln (SSDATA (encoded));
+  if (!handle)
+    return Qnil;
+  dynlib_close (handle);
+  return Qt;
+}
+
 #endif /* HAVE_NATIVE_COMP */
 
 DEFUN ("native-comp-available-p", Fnative_comp_available_p,
@@ -5739,6 +5758,7 @@ natively compiled one.  */);
   defsubr (&Scomp__register_subr);
   defsubr (&Scomp__late_register_subr);
   defsubr (&Snative_elisp_load);
+  defsubr (&Scomp__preopen_eln);
 
   staticpro (&comp.exported_funcs_h);
   comp.exported_funcs_h = Qnil;

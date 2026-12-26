@@ -1658,4 +1658,51 @@ See `comp--func-unique-in-cu-p'."
              (symbol-function 'comp-tests-calls-unique-f)))
     (should (= (comp-tests-calls-unique-f 3) 6))))
 
+(ert-deftest comp-tests-preopen-eln ()
+  "Opening a native code file must not run it."
+  :tags '(:nativecomp)
+  (skip-unless (native-comp-available-p))
+  (ert-with-temp-directory dir
+    (let ((source (expand-file-name "comp-tests-preopen.el" dir))
+          (eln (expand-file-name "comp-tests-preopen.eln" dir))
+          (bad (expand-file-name "bad.eln" dir)))
+      (with-temp-file source
+        (insert ";;; -*- lexical-binding: t -*-\n"
+                "(defvar comp-tests-preopen-ran t)\n"
+                "(defun comp-tests-preopen-f () 42)\n"))
+      (with-temp-file bad (insert "not a library"))
+      (native-compile source eln)
+      (should (comp--preopen-eln eln))
+      (should-not (boundp 'comp-tests-preopen-ran))
+      (should-not (comp--preopen-eln bad))
+      (should-not (comp--preopen-eln (expand-file-name "none.eln" dir)))
+      ;; It can still be loaded normally.
+      (native-elisp-load eln)
+      (declare-function comp-tests-preopen-f nil)
+      (should (native-comp-function-p
+               (symbol-function 'comp-tests-preopen-f)))
+      (should (= (comp-tests-preopen-f) 42)))))
+
+(ert-deftest comp-tests-preopen-after-compiling ()
+  "A compiling subprocess opens the finished file, a batch run does not."
+  :tags '(:nativecomp)
+  (skip-unless (native-comp-available-p))
+  (let ((log nil)
+        (comp-ctxt (make-comp-ctxt :output "/dir/some.eln")))
+    (cl-letf (((symbol-function 'comp--init-ctxt) #'ignore)
+              ((symbol-function 'comp--release-ctxt)
+               (lambda () (push 'release log)))
+              ((symbol-function 'comp--compile-ctxt-to-file)
+               (lambda (name) (push (list 'compile name) log)))
+              ((symbol-function 'comp--preopen-eln)
+               (lambda (name) (push (list 'open name) log))))
+      (let ((comp-running-batch-compilation nil))
+        (comp--final1))
+      (should (equal (reverse log) '((compile "/dir/some.eln") release
+                                     (open "/dir/some.eln"))))
+      (setq log nil)
+      (let ((comp-running-batch-compilation t))
+        (comp--final1))
+      (should (equal (reverse log) '((compile "/dir/some.eln") release))))))
+
 ;;; comp-tests.el ends here

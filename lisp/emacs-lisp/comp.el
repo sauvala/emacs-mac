@@ -47,6 +47,7 @@
 
 (declare-function comp--compile-ctxt-to-file0 "comp.c")
 (declare-function comp--init-ctxt "comp.c")
+(declare-function comp--preopen-eln "comp.c")
 (declare-function comp--release-ctxt "comp.c")
 (declare-function comp-el-to-eln-filename "comp.c")
 (declare-function comp-el-to-eln-rel-filename "comp.c")
@@ -3328,11 +3329,16 @@ Prepare every function for final compilation and drive the C back-end."
         (make-directory dir t)))
     (comp--compile-ctxt-to-file0 name)))
 
+(defvar comp-running-batch-compilation)
 (defun comp--final1 ()
   (comp--init-ctxt)
   (unwind-protect
       (comp--compile-ctxt-to-file (comp-ctxt-output comp-ctxt))
-    (comp--release-ctxt)))
+    (comp--release-ctxt))
+  ;; This is a subprocess, and the session that started it is likely to
+  ;; load the file next.  A batch compilation has no such session.
+  (unless comp-running-batch-compilation
+    (comp--preopen-eln (comp-ctxt-output comp-ctxt))))
 
 (defvar comp-async-compilation nil
   "Non-nil while executing an asynchronous native compilation.")
