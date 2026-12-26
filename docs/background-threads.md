@@ -45,6 +45,54 @@ closes over, and returns plain data.  It could then also run in another
 process.  `thread--wake-main` makes the main thread notice the finished job
 while it waits for input.
 
+A job that draws a whole buffer can be given a hidden buffer with
+`:work-buffer`.  Its callback then takes over the contents, and the buffer is
+killed afterwards, whatever the outcome.  The caller decides what to do if the
+original buffer has changed meanwhile.
+
+## Magit
+
+`lisp/magit-background.el` refreshes Magit's status buffer this way.  It is
+off by default:
+
+```elisp
+(magit-background-mode 1)   ; before or after Magit is loaded
+```
+
+Magit is a separate package and stays unmodified.  Its maintainers reject all
+LLM-generated code, so do not send any of this to them.
+
+Magit's own code draws the new version in a hidden buffer, in a preemptible
+thread, and `buffer-swap-text` then exchanges the two.  Text, sections and
+overlays belong to the hidden buffer until that moment.
+
+- **All drawing belongs in the thread**, also folding and painting hunks.
+  With many open diffs those take the main thread about 0.4 s.
+- **The thread must not lock the index**, or a simultaneous `git add` fails.
+  Hence `GIT_OPTIONAL_LOCKS=0`, and no `git update-index --refresh`.  In
+  exchange, if many files have new timestamps but the same contents, every
+  refresh is slower until a command such as `git commit` updates the index.
+- **Commands wait.**  Only `magit-background-allowed-commands` run during a
+  refresh.  Others wait for it, and are refused if it changed the section at
+  point or if a region was active, because staging or discarding would then
+  act on something else than what the user saw.  A movement or scrolling
+  command that is missing from the list feels like a freeze, so add it.
+- **When in doubt, refresh normally**: remote repositories, sections that
+  other packages insert, and a Magit without the internals that this uses.
+  For the last two, a message says so once.  MELPA has `magit-section` as a
+  package of its own, in another directory than Magit.
+- Lisp that calls `magit-refresh` or `magit-status-setup-buffer` and then
+  reads the buffer needs `magit-background-wait` first.
+
+To run the tests, put Magit and its dependencies in `load-path`; otherwise
+they are skipped:
+
+```bash
+make -C test lisp/magit-background-tests EMACS_EXTRAOPT="-L DIR -L DIR..."
+```
+
+Run them with the packages from MELPA too, not only with a Git clone of Magit.
+
 ## Rules for code in a preemptible thread
 
 The main thread can run between any two function calls.
@@ -103,6 +151,7 @@ main Lisp thread, which takes the lock and handles it.
 - `macappkit.m` (`mac_loop_try_global_lock`), `Makefile.in`
 
 Tests: `make -C test src/thread_yield-tests src/thread-tests
-lisp/background-job-tests`.
+lisp/background-job-tests
+lisp/magit-background-tests`.
 `test/manual/thread-yield/latency.el` measures how late the main thread wakes
 while a background thread works.
