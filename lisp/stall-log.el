@@ -34,7 +34,7 @@
 ;;
 ;; Not covered: process filters and sentinels that are not listed in
 ;; `stall-log-functions', and redisplay.  Work in other Lisp threads is
-;; left out on purpose.
+;; left out on purpose, and so is the time spent waiting for input.
 
 ;;; Code:
 
@@ -75,8 +75,17 @@ or `function', and CALLERS is as `stall-log--callers' returns it.")
 (defvar stall-log--depth 0 "Number of active probes.")
 (defvar stall-log--commands nil
   "States of the commands that have not finished, innermost first.
-Each is a list (DEPTH COMMAND START GC CPU EVENTS).  DEPTH is the
+Each is a list (DEPTH COMMAND START GC CPU EVENTS WAITED).  DEPTH is the
 recursion depth, which is greater for commands in the minibuffer.")
+(defvar stall-log--waited 0
+  "Seconds spent so far in `stall-log--wait-functions'.")
+(defvar stall-log--waiting nil
+  "Non-nil in one of `stall-log--wait-functions'.
+A timer that runs meanwhile is a stall of its own.")
+(defconst stall-log--wait-functions
+  '(read-event read-char read-char-exclusive)
+  "Primitives that wait for input, which does not block the user.
+`sit-for' uses `read-event', and its redisplay does count.")
 (defvar stall-log--timer-callers
   (make-hash-table :test #'eq :weakness 'key)
   "The functions that set each timer whose function has no useful name.")
@@ -140,6 +149,30 @@ anonymous functions and this library, and stop at a timer."
   (or (not (fboundp 'current-thread))
       (eq (current-thread) (bound-and-true-p main-thread))))
 
+(defun stall-log--around-wait (function &rest args)
+  "Apply FUNCTION, which waits for input, to ARGS.
+Do not count the time as a stall of the caller."
+  (if (not (stall-log--main-thread-p))
+      (apply function args)
+    (let ((start (float-time))
+          (waited stall-log--waited))
+      (unwind-protect
+          (let ((stall-log--waiting t)
+                (stall-log--depth 0)
+                (stall-log--parts nil))
+            (apply function args))
+        ;; Not an increment: this includes any waiting inside FUNCTION.
+        (setq stall-log--waited (+ waited (- (float-time) start)))))))
+
+(defun stall-log--seconds (start cpu events waited)
+  "Return for how long the main thread has been busy since START.
+CPU, EVENTS and WAITED are the values of `stall-log--cpu',
+`num-nonmacro-input-events' and `stall-log--waited' at that time."
+  ;; If the user typed meanwhile, count only the CPU time.
+  (if (= events num-nonmacro-input-events)
+      (- (float-time) start (- stall-log--waited waited))
+    (- (stall-log--cpu) cpu)))
+
 (defun stall-log--time (what function args)
   "Apply FUNCTION to ARGS, recording a stall under the name WHAT.
 Other threads than the main one do not count."
@@ -152,18 +185,19 @@ Other threads than the main one do not count."
         (gc gc-elapsed)
         (cpu (stall-log--cpu))
         (events num-nonmacro-input-events)
+        (waited stall-log--waited)
         (outer (and (zerop stall-log--depth)
                     ;; While the minibuffer waits for input, the command
                     ;; that uses it does not count as running.
-                    (not (assq (recursion-depth) stall-log--commands)))))
+                    (or stall-log--waiting
+                        (not (assq (recursion-depth)
+                                   stall-log--commands)))))
+        (stall-log--waiting nil))
     (when outer (setq stall-log--parts nil))
     (cl-incf stall-log--depth)
     (unwind-protect (apply function args)
       (cl-decf stall-log--depth)
-      ;; If the user typed meanwhile, count only the CPU time.
-      (let ((seconds (if (= events num-nonmacro-input-events)
-                         (- (float-time) start)
-                       (- (stall-log--cpu) cpu))))
+      (let ((seconds (stall-log--seconds start cpu events waited)))
         (when (>= seconds stall-log-threshold)
           (if outer
               (stall-log--add (if (consp what) what
@@ -187,7 +221,8 @@ Other threads than the main one do not count."
       (pop stall-log--commands))
     (setq stall-log--parts nil)
     (push (list depth this-command (float-time) gc-elapsed
-                (stall-log--cpu) num-nonmacro-input-events)
+                (stall-log--cpu) num-nonmacro-input-events
+                stall-log--waited)
           stall-log--commands)))
 
 (defun stall-log--post-command ()
@@ -201,10 +236,9 @@ Other threads than the main one do not count."
       (setq inner (pop stall-log--commands)))
     (when (eql (caar stall-log--commands) depth)
       (pcase-let* ((outer (pop stall-log--commands))
-                   (`(,_ ,_ ,start ,gc ,cpu ,events) (or inner outer))
-                   (seconds (if (= events num-nonmacro-input-events)
-                                (- (float-time) start)
-                              (- (stall-log--cpu) cpu))))
+                   (`(,_ ,_ ,start ,gc ,cpu ,events ,waited)
+                    (or inner outer))
+                   (seconds (stall-log--seconds start cpu events waited)))
         (when (>= seconds stall-log-threshold)
           (stall-log--add
            (list 'command
@@ -232,6 +266,8 @@ See `stall-log-report'."
     (add-hook 'post-command-hook #'stall-log--post-command 100)
     (advice-add 'timer-event-handler :around #'stall-log--around-timer)
     (advice-add 'timer-set-function :after #'stall-log--note-timer)
+    (dolist (function stall-log--wait-functions)
+      (advice-add function :around #'stall-log--around-wait))
     (dolist (function stall-log-functions)
       (let ((name (stall-log--advice function)))
         (defalias name
@@ -244,6 +280,8 @@ See `stall-log-report'."
     (remove-hook 'post-command-hook #'stall-log--post-command)
     (advice-remove 'timer-event-handler #'stall-log--around-timer)
     (advice-remove 'timer-set-function #'stall-log--note-timer)
+    (dolist (function stall-log--wait-functions)
+      (advice-remove function #'stall-log--around-wait))
     (clrhash stall-log--timer-callers)
     (dolist (function stall-log--advised)
       (advice-remove function (stall-log--advice function)))

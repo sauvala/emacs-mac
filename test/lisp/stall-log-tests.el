@@ -125,9 +125,37 @@
   (stall-log-tests--with-mode
    (stall-log-tests--set-timer
     (lambda () (run-at-time 0 nil (lambda () (stall-log-tests--slow)))))
-   (sleep-for 0.3)
+   ;; On macOS, the second timer runs only in the next wait.
+   (sleep-for 0.1)
+   (sleep-for 0.2)
    (should (equal (take 3 (plist-get (car stall-log-entries) :what))
                   '(timer anonymous-function stall-log-tests--set-timer)))))
+
+(defun stall-log-tests--wait () (interactive) (read-event nil nil 0.3))
+(defun stall-log-tests--wait-and-work ()
+  (interactive)
+  (read-event nil nil 0.3)
+  (stall-log-tests--slow))
+
+(ert-deftest stall-log-wait-for-input ()
+  "Waiting for input is not a stall, but other work around it is."
+  (stall-log-tests--with-mode
+   (stall-log-tests--run #'stall-log-tests--wait)
+   (run-at-time 0 nil #'stall-log-tests--wait)
+   (sleep-for 0.05)
+   (should-not stall-log-entries)
+   (stall-log-tests--run #'stall-log-tests--wait-and-work)
+   (let ((entry (car stall-log-entries)))
+     (should (equal (plist-get entry :what)
+                    '(command stall-log-tests--wait-and-work)))
+     (should (< 0.1 (plist-get entry :seconds) 0.25)))
+   ;; A timer that runs during the wait is a stall of its own.
+   (setq stall-log-entries nil)
+   (run-at-time 0.05 nil #'stall-log-tests--slow)
+   (stall-log-tests--run #'stall-log-tests--wait)
+   (should (equal (mapcar (lambda (entry) (plist-get entry :what))
+                          stall-log-entries)
+                  '((timer stall-log-tests--slow))))))
 
 (ert-deftest stall-log-function-caller ()
   "A slow function outside commands is recorded with its callers."
@@ -158,7 +186,8 @@
   (should-not (advice-member-p #'stall-log--around-timer
                                'timer-event-handler))
   (should-not (advice-member-p #'stall-log--note-timer
-                               'timer-set-function)))
+                               'timer-set-function))
+  (should-not (advice-member-p #'stall-log--around-wait 'read-event)))
 
 (provide 'stall-log-tests)
 
