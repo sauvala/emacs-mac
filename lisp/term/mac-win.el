@@ -2102,6 +2102,7 @@ A hook function can determine the current appearance by checking the
 
 
 (defvar mac-popup-menu-add-contextual-menu)
+(defvar mac-menu-bar-update-delay)
 
 (declare-function mac-update-pending-menu-bars "macmenu.c" ())
 
@@ -3133,7 +3134,8 @@ standard ones in `x-handle-args'."
 
   ;; Menu-bar updates that redisplay postponed while a command ran are
   ;; done once Emacs is idle.
-  (run-with-idle-timer 0.2 t 'mac-update-pending-menu-bars)
+  (run-with-idle-timer mac-menu-bar-update-delay t
+                       'mac-update-pending-menu-bars)
 
   (add-hook 'menu-bar-update-hook 'mac-setup-help-topics)
   (run-with-idle-timer 0.1 nil 'mac-setup-help-topics)

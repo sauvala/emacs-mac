@@ -92,10 +92,12 @@ rather than mutating a snapshot that queued actions may reference.
 
 **Filling.**  The menu bar is filled deeply, but only once Emacs is idle (the
 `mac-update-pending-menu-bars` idle timer), since a deep build costs
-10-40 ms.  Lisp keeps running while the menu bar is tracked, so
-`mac_fill_menubar` refuses to change a tracked root.  The end of tracking
-queues a `mac-menu-bar-refresh` special event that applies the held-back
-update.
+10-40 ms and holds up the next key.  Redisplay between two keys only notes
+that an update is due, until Emacs has been idle for
+`mac-menu-bar-update-delay` seconds.  Lisp keeps running while the menu bar
+is tracked, so `mac_fill_menubar` refuses to change a tracked root.  The end
+of tracking queues a `mac-menu-bar-refresh` special event that applies the
+held-back update.
 
 **Open-time refresh (D3).**  When a top-level menu opens while Lisp waits for
 input, `menuNeedsUpdate:` asks for that menu alone with a
