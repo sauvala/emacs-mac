@@ -97,6 +97,8 @@
     ;; :bind) must appear before this keyword.
     :commands
     :autoload
+    ;; Fork-local; must follow the keywords that define autoloads.
+    :background
     :init
     :defer
     :demand
@@ -1880,6 +1882,9 @@ Usage:
                  `:init' block that are defined in the package.
 :autoload        Similar to `:commands', but used for non-interactive functions.
 :hook            Specify hook(s) to attach this package to.
+:background      Let the package work in background threads: t turns on
+                 the support that this Emacs has for it, (FUNCTION . THEN)
+                 runs FUNCTION on a copy of the text and THEN on its value.
 
 :bind            Bind keys, and define autoloads for the bound commands.
 :bind*           Bind keys, and define autoloads for the bound commands,

@@ -45,6 +45,37 @@ closes over, and returns plain data.  It could then also run in another
 process.  `thread--wake-main` makes the main thread notice the finished job
 while it waits for input.
 
+## The `:background` keyword of `use-package`
+
+A `use-package` declaration can say what a package does in the background:
+
+```elisp
+(use-package magit
+  :background t)                   ; use the support in this Emacs
+
+(use-package my-linter
+  :hook (after-save . my-linter-check)
+  :background (my-linter-check . my-linter-show))
+```
+
+- **`t`** calls the function that `background-package-modes` lists for the
+  package.  If there is none, it warns, and the package runs as usual.  To add
+  support for a package, write a global minor mode with an autoload cookie that
+  can be turned on before the package loads, and add it to that table.
+- **`(FUNCTION . THEN)`**, or a list of these, makes each call of `FUNCTION`
+  from the main thread a background job on a copy of the whole buffer, and
+  gives the value to `THEN`.  The call itself returns nil, so this does not
+  suit a function whose caller needs the value.
+
+`FUNCTION` sees only the text: the copy is in Fundamental mode, and point is
+at its start.  Functions that change the buffer, ask questions, or need the
+major mode, buffer-local variables or `buffer-file-name` do not work this way.
+
+`lisp/background-package.el` has the run-time code, and
+`lisp/use-package/use-package-background.el` the keyword.  The only changes in
+an upstream file are the entries in `use-package-keywords` and the docstring
+of `use-package`.
+
 ## Rules for code in a preemptible thread
 
 The main thread can run between any two function calls.
@@ -103,6 +134,6 @@ main Lisp thread, which takes the lock and handles it.
 - `macappkit.m` (`mac_loop_try_global_lock`), `Makefile.in`
 
 Tests: `make -C test src/thread_yield-tests src/thread-tests
-lisp/background-job-tests`.
+lisp/background-job-tests lisp/background-package-tests`.
 `test/manual/thread-yield/latency.el` measures how late the main thread wakes
 while a background thread works.
