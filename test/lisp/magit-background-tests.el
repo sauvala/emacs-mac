@@ -48,8 +48,6 @@
 (defvar magit-status-sections-hook)
 (declare-function closql-insert "ext:closql" (db obj &optional replace))
 (declare-function emacsql-close "ext:emacsql" (connection))
-(declare-function forge--identify-repo "ext:forge-client"
-                  (class host owner name))
 (declare-function forge--object-id "ext:forge-core" (class &rest args))
 (declare-function forge--topics-spec "ext:forge-topic" (&rest slots))
 (declare-function forge-db "ext:forge-db" (&optional livep))
@@ -491,7 +489,8 @@
   (magit-background-tests--git "remote" "add" "origin"
                                "https://github.com/owner/name.git")
   (let* ((db (forge-db))
-         (id (car (forge--identify-repo :stub "github.com" "owner" "name")))
+         ;; Forge only expects that it can decode this.
+         (id (base64-encode-string "github.com:owner/name" t))
          (repository (forge-github-repository
                       :id id :forge "github.com" :owner "owner" :name "name"
                       :apihost "api.github.com" :githost "github.com"
