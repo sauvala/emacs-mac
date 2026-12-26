@@ -84,8 +84,9 @@ the CI build.  Say plainly which GUI checks were not run.  CI does not
 run `make check`.
 
 Read the summary of a test run, not only its exit status.  The tree-sitter
-tests skip when the `json` grammar is missing, and the rope tests skip in a
-build without `--with-rope`, so a run that passes may have tested nothing.
+tests skip when the `json` grammar is missing, the rope tests skip in a build
+without `--with-rope`, and the background job tests skip without threads, so a
+run that passes may have tested nothing.
 
 ## Build Commands
 
@@ -126,8 +127,8 @@ code, and runs the batch tests.  It does not compile any `mac*.[cm]` file.
 ```bash
 apt-get install autoconf texinfo libncurses-dev libtree-sitter-dev libxml2-dev
 ./autogen.sh
-CFLAGS="-O1 -g" ./configure --without-all --without-x --with-rope \
-  --with-tree-sitter --with-xml2 --enable-checking=yes,glyphs
+CFLAGS="-O1 -g" ./configure --without-all --without-x --with-threads \
+  --with-rope --with-tree-sitter --with-xml2 --enable-checking=yes,glyphs
 make -j$(nproc)
 ```
 
@@ -242,6 +243,7 @@ Other platforms use `HAVE_NS`, `HAVE_X11`, `HAVE_NTGUI` and `HAVE_ANDROID`.
 
 **Lisp:**
 - `lisp/background-job.el` — run a function on a copy of a buffer's text in a background thread
+- `lisp/background-package.el` — the `:background` keyword of `use-package`
 - `lisp/stall-log.el` — records which commands, timers and functions block the UI
 - `lisp/term/mac-win.el` — mac window initialization, keybindings, Apple event handlers
 
