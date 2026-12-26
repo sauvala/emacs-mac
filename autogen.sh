@@ -261,11 +261,16 @@ Please report any problems with this script to bug-gnu-emacs@gnu.org .'
     mv aclocal.m4.tmp aclocal.m4
   fi || exit
 
+  # Fork-local: likewise for mps, as for exec below.  Its configure.ac
+  # needs no macros from elsewhere, and aclocal would require automake.
+  echo "" > mps/aclocal.m4
+
   echo "Running 'autoreconf -fi -I m4' ..."
 
   ## Let autoreconf figure out what, if anything, needs doing.
   ## Use autoreconf's -f option in case autoreconf itself has changed.
-  autoreconf -fi -I m4 || exit
+  ## Use absolute include path because autoreconf also runs in ./mps.
+  autoreconf -fi -I `pwd`/m4 || exit
 
   echo "Building 'aclocal.m4' in exec ..."
 
@@ -283,6 +288,7 @@ Please report any problems with this script to bug-gnu-emacs@gnu.org .'
   # Restore config.guess etc. in build-aux, and copy them to exec.
   for file in config.guess config.sub install-sh; do
     cp build-aux/$file.tmp exec/$file &&
+    cp build-aux/$file.tmp mps/tool/autoconf/build-aux/$file &&
     mv build-aux/$file.tmp build-aux/$file || exit
   done
 fi
