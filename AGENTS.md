@@ -74,6 +74,7 @@ starts only if the trigger in its ticket is met.
 | Rope code, or C code that reads or writes buffer text | the above, `test/manual/rope/check.sh` and `make -C test src/rope-tests` |
 | `treesit*.c` | `make -C test src/treesit-tests src/treesit_budget-tests` |
 | `thread*.c`, `callproc.c`, `maybe_quit_or_yield` callers | `make -C test src/thread_yield-tests src/thread-tests src/callproc-tests` |
+| `background-job.el`, `magit-background.el` | their tests; `docs/background-threads.md` says how to give them Magit |
 | Display wrapping (`xdisp.c`, `indent.c`, `wrapmap.c`) | `test/manual/wrap-cache/check.py` and live scrolling |
 | `macmenu.c` | `test/manual/mac-menu/check.py`, then the menu scenarios |
 | `macappkit.m`, `macterm.c` | `test/manual/mac-app-loop/run-scenarios.sh`, then an interactive check |
