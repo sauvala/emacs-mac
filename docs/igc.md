@@ -35,6 +35,7 @@ Keep this list current; these are the lines to re-apply after a merge.
 
 | Place | Change |
 |---|---|
+| `autogen.sh` | placeholder `mps/aclocal.m4`, so that building needs no automake |
 | `configure.ac` | rejects `--with-mps` with the mac port |
 | `buffer.c`: `overlays-at`, `overlays-in` | vector on the stack, instead of a GC root made and destroyed on each call |
 | `igc.c`: `make_pool_with_class` | 64 kB segments (`IGC_AMC_SEGMENT_SIZE`) instead of 8 kB |
