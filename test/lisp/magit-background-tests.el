@@ -279,6 +279,32 @@
         (should (memq (key-binding (kbd key))
                       magit-background-allowed-commands))))))
 
+;; The Mac port binds these in a file that only its GUI loads, so read
+;; the bindings from the source.
+(ert-deftest magit-background-mac-gestures ()
+  "The Mac port's wheel and trackpad commands do not wait."
+  (skip-unless (locate-library "term/mac-win.el"))
+  (let (commands)
+    (with-temp-buffer
+      (insert-file-contents (locate-library "term/mac-win.el"))
+      (while (re-search-forward
+              (rx bol "(global-set-key [" (* (not "]"))
+                  (or "swipe-" "magnify-" "rotate-") (* (not "]"))
+                  "] '" (group (+ (not ")"))))
+              nil t)
+        (push (intern (match-string 1)) commands))
+      (goto-char (point-min))
+      (while (re-search-forward
+              (rx "(mouse-wheel--add-binding " (+ (not "'"))
+                  "'" (group (+ (not ")"))))
+              nil t)
+        (push (intern (match-string 1)) commands)))
+    (should (memq 'mac-mwheel-scroll commands))
+    (should (memq 'mac-next-buffer commands))
+    (dolist (command (delete-dups commands))
+      (ert-info ((symbol-name command) :prefix "Command: ")
+        (should (memq command magit-background-allowed-commands))))))
+
 (ert-deftest magit-background-changed-hunk ()
   "A command does not act on a hunk that it did not see."
   (magit-background-tests--with-repository

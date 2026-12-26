@@ -61,12 +61,23 @@
      scroll-up-command scroll-down-command scroll-up-line scroll-down-line
      scroll-up scroll-down mwheel-scroll pixel-scroll-precision
      pixel-scroll-start-momentum ultra-scroll ultra-scroll-mac
+     mac-mwheel-scroll scroll-bar-toolkit-scroll
      scroll-other-window scroll-other-window-down
      handle-switch-frame handle-select-window handle-focus-in
      handle-focus-out other-window other-frame switch-to-buffer next-buffer
      previous-buffer delete-other-windows delete-window split-window-below
      split-window-right windmove-left windmove-right windmove-up
-     windmove-down
+     windmove-down mouse-select-window mouse-drag-mode-line
+     mouse-drag-header-line mouse-drag-vertical-line
+     mac-previous-buffer mac-next-buffer mac-next-tab mac-previous-tab
+     mac-next-tab-or-toggle-tab-bar mac-previous-tab-or-toggle-tab-bar
+     mac-toggle-tab-bar mac-toggle-tab-group-overview
+     toggle-frame-fullscreen mac-toggle-frame-fullscreen
+     mac-mouse-turn-on-fullscreen mac-mouse-turn-off-fullscreen
+     text-scale-adjust text-scale-increase text-scale-decrease
+     text-scale-pinch mouse-wheel-text-scale mouse-wheel-global-text-scale
+     mac-mouse-wheel-text-scale mac-magnify-text-scale
+     mac-magnify-text-scale-or-overview-tab-group
      magit-next-line magit-previous-line
      magit-section-forward magit-section-backward magit-section-up
      magit-section-forward-sibling magit-section-backward-sibling
