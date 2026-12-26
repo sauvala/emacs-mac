@@ -141,6 +141,41 @@
         (should-not (thread-live-p (background-job-thread old)))
         (should-not background-job--running)))))
 
+(ert-deftest background-job-work-buffer ()
+  "A job can fill a buffer of its own, which is always killed."
+  (background-job-tests--with-text "old"
+    (let ((buffer (current-buffer)))
+      (dolist (outcome '(done failed cancelled))
+        (let* ((work (generate-new-buffer " *work*" t))
+               result
+               (job (background-job-start
+                     (lambda ()
+                       (insert "new")
+                       (when (eq outcome 'cancelled)
+                         (background-job-tests--spin 5))
+                       (when (eq outcome 'failed) (error "Oops"))
+                       'value)
+                     :work-buffer work
+                     :then (lambda (value)
+                             (setq result
+                                   (list value (current-buffer)
+                                         (with-current-buffer work
+                                           (buffer-string)))))
+                     :error (lambda (_) (setq result 'error)))))
+          ;; This does not make the job stale.
+          (insert "x")
+          (when (eq outcome 'cancelled)
+            (accept-process-output nil 0.05)
+            (background-job-cancel job))
+          (should (eq (background-job-tests--wait job) outcome))
+          (should (equal result (pcase outcome
+                                  ('done (list 'value buffer "new"))
+                                  ('failed 'error))))
+          (let ((end (+ (float-time) 10)))
+            (while (and (buffer-live-p work) (< (float-time) end))
+              (accept-process-output nil 0.01)))
+          (should-not (buffer-live-p work)))))))
+
 (provide 'background-job-tests)
 
 ;;; background-job-tests.el ends here
