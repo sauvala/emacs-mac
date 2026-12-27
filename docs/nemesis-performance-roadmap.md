@@ -51,7 +51,7 @@ this list) or `skip`.
 | 9 | Copy only changed regions when presenting | low (measured) | M | skip (0.7 ms GPU per present; needs undocumented drawable reuse) |
 | 10 | Cherry-pick the measured wins from `codex/responsive-coding-bb3c` | medium | M | done |
 | 11 | Profile-guided optimization (PGO) and ThinLTO build | 15-27% CPU (measured) | M | done (`mac/pgo-build.sh`; opt-in) |
-| 12 | Concurrent GC (GNU `feature/igc`, MPS) | high | XL | skip (upstream work; revisit when it merges) |
+| 12 | Concurrent GC (GNU `feature/igc`, MPS) | high | XL | opt-in for terminal and NS builds (`--with-mps`); the mac port is not ready, see `docs/igc.md` |
 | 13 | Take fontification off the redisplay path | low (measured) | L | planned in stages: all design decisions made 2026-09-26, stage 1 next (see section) |
 | 14 | Fix the macOS 27 hit test that sends every mouse and scroll event through AppKit | medium | S-M | done, accepted |
 | 15 | Cheaper menu-bar fills: skip `substitute-command-keys` for plain help strings | low-medium | XS | done |
@@ -248,11 +248,11 @@ failed before this session and have since been updated).  The profile covers onl
 is unaffected, and a profile goes stale as the C sources change (clang
 ignores functions whose shape changed).  Not made the default build.
 
-### 12. Concurrent GC (skipped)
+### 12. Concurrent GC (opt-in, not for the mac port)
 
-GNU's MPS branch is being worked on upstream.  When it reaches master, the
-weekly sync brings it in.  The mac port then needs an audit of Lisp objects
-held in Objective-C instance variables, blocks, CF collections and GCD queues,
+GNU's `feature/igc3` branch is merged, off by default, and further upstream
+changes are merged from time to time.  `docs/igc.md` has the measurements and
+the steps.  The mac port needs an audit of Lisp objects held in Objective-C instance variables, blocks, CF collections and GCD queues,
 and of the GUI thread's try-lock access to Lisp.
 
 ### 13. Fontification off the redisplay path

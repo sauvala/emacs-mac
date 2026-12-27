@@ -30,6 +30,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #ifdef USE_ROPE
 #include "ropebuf.h"
 #endif
+#ifdef HAVE_MPS
+#include "igc.h"
+#endif
 #include "syntax.h"
 #include "charset.h"
 #include "region-cache.h"
@@ -3215,7 +3218,7 @@ Return value is undefined if the last search failed.  */)
   prev = Qnil;
 
   USE_SAFE_ALLOCA;
-  SAFE_NALLOCA (data, 1, 2 * search_regs.num_regs + 1);
+  SAFE_ALLOCA_LISP (data, 2 * search_regs.num_regs + 1);
 
   len = 0;
   for (i = 0; i < search_regs.num_regs; i++)
@@ -3771,6 +3774,7 @@ syms_of_search (void)
       staticpro (&searchbufs[i].regexp);
       staticpro (&searchbufs[i].f_whitespace_regexp);
       staticpro (&searchbufs[i].syntax_table);
+      staticpro (&searchbufs[i].buf.translate);
     }
 
   /* Error condition used for failing searches.  */
@@ -3800,6 +3804,12 @@ syms_of_search (void)
 
   re_match_object = Qnil;
   staticpro (&re_match_object);
+
+#if defined USE_ROPE && defined HAVE_MPS
+  /* The cache compares this address, so it must follow the buffer when
+     the collector moves it.  */
+  igc_root_create_exact_ptr (&linearize_cache_owner);
+#endif
 
   DEFVAR_LISP ("search-spaces-regexp", Vsearch_spaces_regexp,
       doc: /* Regexp to substitute for bunches of spaces in regexp search.
