@@ -1658,4 +1658,77 @@ See `comp--func-unique-in-cu-p'."
              (symbol-function 'comp-tests-calls-unique-f)))
     (should (= (comp-tests-calls-unique-f 3) 6))))
 
+(ert-deftest comp-tests-preopen-eln ()
+  "Opening a native code file must not run it."
+  :tags '(:nativecomp)
+  (skip-unless (native-comp-available-p))
+  (ert-with-temp-directory dir
+    (let ((source (expand-file-name "comp-tests-preopen.el" dir))
+          (eln (expand-file-name "comp-tests-preopen.eln" dir))
+          (bad (expand-file-name "bad.eln" dir)))
+      (with-temp-file source
+        (insert ";;; -*- lexical-binding: t -*-\n"
+                "(defvar comp-tests-preopen-ran t)\n"
+                "(defun comp-tests-preopen-f () 42)\n"))
+      (with-temp-file bad (insert "not a library"))
+      (native-compile source eln)
+      (should (comp--preopen-eln eln))
+      (should-not (boundp 'comp-tests-preopen-ran))
+      (should-not (comp--preopen-eln bad))
+      (should-not (comp--preopen-eln (expand-file-name "none.eln" dir)))
+      ;; It can still be loaded normally.
+      (native-elisp-load eln)
+      (declare-function comp-tests-preopen-f nil)
+      (should (native-comp-function-p
+               (symbol-function 'comp-tests-preopen-f)))
+      (should (= (comp-tests-preopen-f) 42)))))
+
+(ert-deftest comp-tests-preopen-after-compiling ()
+  "A compiling subprocess opens the finished file, a batch run does not."
+  :tags '(:nativecomp)
+  (skip-unless (native-comp-available-p))
+  (let ((log nil)
+        (comp-ctxt (make-comp-ctxt :output "/dir/some.eln")))
+    (cl-letf (((symbol-function 'comp--init-ctxt) #'ignore)
+              ((symbol-function 'comp--release-ctxt)
+               (lambda () (push 'release log)))
+              ((symbol-function 'comp--compile-ctxt-to-file)
+               (lambda (name) (push (list 'compile name) log) name))
+              ((symbol-function 'comp--preopen-eln)
+               (lambda (name) (push (list 'open name) log))))
+      (let ((comp-running-batch-compilation nil))
+        (should (equal (comp--final1) "/dir/some.eln")))
+      (should (equal (reverse log) '((compile "/dir/some.eln") release
+                                     (open "/dir/some.eln"))))
+      (setq log nil)
+      (let ((comp-running-batch-compilation t))
+        (should (equal (comp--final1) "/dir/some.eln")))
+      (should (equal (reverse log) '((compile "/dir/some.eln") release))))))
+
+(ert-deftest comp-tests-batch-eln-not-older ()
+  "`batch-byte+native-compile' must not leave the .eln file older.
+Otherwise a build of Emacs dumps the bytecode of its preloaded files."
+  :tags '(:nativecomp)
+  (skip-unless (native-comp-available-p))
+  (ert-with-temp-directory dir
+    (let ((source (expand-file-name "comp-tests-batch.el" dir))
+          (cache (file-name-as-directory (expand-file-name "cache" dir))))
+      (make-directory cache)
+      (with-temp-file source
+        (insert ";;; -*- lexical-binding: t -*-\n"
+                "(defun comp-tests-batch-f () 42)\n"))
+      (should (zerop (call-process
+                      (expand-file-name invocation-name invocation-directory)
+                      nil nil nil "-Q" "--batch"
+                      "--eval" (format "(setq native-comp-eln-load-path '(%S))"
+                                       cache)
+                      ;; Make the order of the files show in their times.
+                      "--eval" "(advice-add 'byte-write-target-file :before
+                                            (lambda (&rest _) (sleep-for 0.1)))"
+                      "-l" "comp" "-f" "batch-byte+native-compile" source)))
+      (let ((eln (directory-files-recursively cache "\\.eln\\'")))
+        (should (length= eln 1))
+        (should-not (file-newer-than-file-p (concat source "c")
+                                            (car eln)))))))
+
 ;;; comp-tests.el ends here

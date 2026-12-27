@@ -80,6 +80,19 @@ Magit, Helm and lsp-mode loaded:
 The total improves little with 3 workers, because each starts from nothing and
 loads the dependencies again.  With 1 worker it is 35 s.
 
+### Loading native code
+
+Emacs compiles updated packages to native code in worker processes, and loads
+each finished `.eln` file in the main thread.  macOS checks the code signature
+of a file when a process first maps it.  On an M-series Mac with macOS 27.3 that
+took about 150 ms for each new file, and under 1 ms once any process had done
+it.  So the compiling process opens the finished file before it exits
+(`comp--preopen-eln`, called by `comp--final1`).
+
+The result belongs to the file on disk: a copy is checked again.  Batch
+compilation, such as the Emacs build, skips the step, as no session waits for
+those files.  In a GNU sync, keep the call at the end of `comp--final1`.
+
 ## Differences from package.el
 
 - `package-upgrade-all` asks after the refresh, and names a number of packages.
