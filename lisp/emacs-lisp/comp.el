@@ -3332,13 +3332,15 @@ Prepare every function for final compilation and drive the C back-end."
 (defvar comp-running-batch-compilation)
 (defun comp--final1 ()
   (comp--init-ctxt)
-  (unwind-protect
-      (comp--compile-ctxt-to-file (comp-ctxt-output comp-ctxt))
-    (comp--release-ctxt))
-  ;; This is a subprocess, and the session that started it is likely to
-  ;; load the file next.  A batch compilation has no such session.
-  (unless comp-running-batch-compilation
-    (comp--preopen-eln (comp-ctxt-output comp-ctxt))))
+  ;; The value matters: `batch-byte+native-compile' needs the file name.
+  (prog1
+      (unwind-protect
+          (comp--compile-ctxt-to-file (comp-ctxt-output comp-ctxt))
+        (comp--release-ctxt))
+    ;; This is a subprocess, and the session that started it is likely to
+    ;; load the file next.  A batch compilation has no such session.
+    (unless comp-running-batch-compilation
+      (comp--preopen-eln (comp-ctxt-output comp-ctxt)))))
 
 (defvar comp-async-compilation nil
   "Non-nil while executing an asynchronous native compilation.")
