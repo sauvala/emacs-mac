@@ -2400,8 +2400,10 @@ skip_syntaxes (bool forwardp, Lisp_Object string, Lisp_Object lim)
 	      while (!parse_sexp_lookup_properties
 		     || pos < gl_state.e_property);
 
+	      /* The inner loop also stops at the end of a chunk, where the
+		 current interval can still be good for POS.  */
 	      if (pos_byte < lim_byte)
-		update_syntax_table_forward (pos, gl_state.object);
+		UPDATE_SYNTAX_TABLE_FORWARD (pos);
 	    }
 	}
       else

@@ -7,6 +7,7 @@
 
 ;;; Code:
 (require 'ert)
+(require 'cl-lib)
 
 (ert-deftest rope-test-buffer-enable ()
   "Test enabling rope on an empty buffer."
@@ -220,6 +221,30 @@
     (goto-char (point-min))
     (should (= (skip-syntax-forward "w") 5))
     (should (= (point) 6))))
+
+;; A rope hands out its text in chunks of at most 128 bytes, and skipping
+;; must not depend on where they end.
+(ert-deftest rope-test-skip-syntax-properties ()
+  "Test that skipping by syntax with text properties matches a gap buffer."
+  (skip-unless (fboundp 'buffer-enable-rope))
+  (dolist (lookup '(t nil))
+    (cl-flet ((skips (rope)
+                (with-temp-buffer
+                  (when rope (buffer-enable-rope))
+                  (dotimes (_ 60) (insert "abc  d\u00e9f "))
+                  (setq-local parse-sexp-lookup-properties lookup)
+                  (let (result)
+                    (dolist (pos (number-sequence 1 500 7))
+                      (put-text-property pos (+ pos 2) 'syntax-table
+                                         (if (cl-evenp pos) '(1) '(2))))
+                    (dolist (fn '(skip-syntax-forward skip-syntax-backward))
+                      (dolist (syntax '("w_" "^w" "-."))
+                        (dotimes (i (buffer-size))
+                          (goto-char (1+ i))
+                          (push (list fn syntax i (funcall fn syntax))
+                                result))))
+                    result))))
+      (should (equal (skips t) (skips nil))))))
 
 (ert-deftest rope-test-insert-file-contents ()
   "Test insert-file-contents on a rope buffer."
