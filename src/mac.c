@@ -99,9 +99,9 @@ static struct bstree_node **
 bstree_find (struct bstree_node **bstree, Lisp_Object obj)
 {
   while (*bstree)
-    if (XHASH (obj) < XHASH ((*bstree)->obj))
+    if (XLI (obj) < XLI ((*bstree)->obj))
       bstree = &(*bstree)->left;
-    else if (XHASH (obj) > XHASH ((*bstree)->obj))
+    else if (XLI (obj) > XLI ((*bstree)->obj))
       bstree = &(*bstree)->right;
     else
       break;
