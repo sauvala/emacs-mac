@@ -1424,6 +1424,16 @@ of the terminal emulator:
   first code point in the sequence.  In this case, it might help to set
   'tty-display-emoji-force-wide' to nil.
 
+
+---
+** Color-manipulation functions can produce either 6- or 12-letter colors
+
+The functions 'color-saturate-name', 'color-desaturate-name',
+'color-lighten-name', and 'color-darken-name' now accept an additional
+optional argument DIGITS-PER-COMPONENT, which can be used to control
+whether the returned value will have 4 hex digits per component (the
+default) or 2 digits per component.
+
 ** Faces
 
 *** New face 'header-line-emphasis'.
@@ -1757,6 +1767,16 @@ the HTML5 elements.
 The new command 'newsticker-treeview-copy-url', bound to 'w', adds the
 URL of the currently selected item in the list view to the kill ring.
 
+** Info
+
+---
+*** New command to copy the current Info node URL to kill ring.
+
+The new command 'Info-copy-current-node-url', bound to 'W' in
+Info buffers, copies the current Info node URL to the kill ring.
+This command is the web equivalent of the existing command
+'Info-copy-current-node-name', bound to 'w' in Info buffers.
+
 ** Rmail
 
 +++
@@ -2030,6 +2050,14 @@ corresponding value is not as expected.
 ** The transition variable 'current-time-list' now defaults to nil.
 Therefore, timestamps now default to '(TICKS . HZ)' form instead of the
 older '(HIGH LOW USEC PSEC)' form.
+
++++
+** When 'encode-time' is given a time with one-second resolution,
+and when the 'current-time-list' variable has its default value nil,
+'encode-time' now returns the timestamp (SECS . 1) instead of the
+integer SECS.  This accommodates functions like 'run-at-time' that
+accept a single argument interpreted as a relative time if the argument
+is an integer and as absolute time if it's some other Lisp time form.
 
 
 * Lisp Changes in Emacs 32.1

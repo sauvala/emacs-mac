@@ -2803,11 +2803,23 @@ reset_var_on_error (void *ptr)
     *p->location = Qnil;
 }
 
+/* Prevent hooks from causing subsequent code to run in the wrong
+   buffer (Bug#81677).  */
+static void check_still_current (struct buffer *old_cur, const char *when)
+{
+  if (current_buffer != old_cur)
+    error ("Current buffer changed during %s in %s", when,
+           SDATA (BUFFER_LIVE_P (old_cur)
+                  ? BVAR (old_cur, name) : BVAR (old_cur, last_name)));
+}
+
 /* Signal a change to the buffer immediately before it happens.
    START_INT and END_INT are the bounds of the text to be changed.
 
    If PRESERVE_PTR is nonzero, we relocate *PRESERVE_PTR
-   by holding its value temporarily in a marker.  */
+   by holding its value temporarily in a marker.
+
+   The current-buffer won't change across this call.  */
 
 static void
 signal_before_change (ptrdiff_t start_int, ptrdiff_t end_int,
@@ -2816,6 +2828,7 @@ signal_before_change (ptrdiff_t start_int, ptrdiff_t end_int,
   Lisp_Object start, end;
   Lisp_Object start_marker, end_marker;
   Lisp_Object preserve_marker;
+  struct buffer *old_cur = current_buffer;
   specpdl_ref count = SPECPDL_INDEX ();
   struct rvoe_arg rvoe_arg;
 
@@ -2835,6 +2848,7 @@ signal_before_change (ptrdiff_t start_int, ptrdiff_t end_int,
       PRESERVE_VALUE;
       PRESERVE_START_END;
       run_hook (Qfirst_change_hook);
+      check_still_current (old_cur, "first-change-hook");
     }
 
   /* Now run the before-change-functions if any.  */
@@ -2852,6 +2866,7 @@ signal_before_change (ptrdiff_t start_int, ptrdiff_t end_int,
       /* Actually run the hook functions.  */
       CALLN (Frun_hook_with_args, Qbefore_change_functions,
 	     FETCH_START, FETCH_END);
+      check_still_current (old_cur, "before-change-functions");
 
       /* There was no error: unarm the reset_on_error.  */
       rvoe_arg.errorp = 0;
@@ -2862,6 +2877,7 @@ signal_before_change (ptrdiff_t start_int, ptrdiff_t end_int,
       PRESERVE_VALUE;
       report_overlay_modification (FETCH_START, FETCH_END, 0,
 				   FETCH_START, FETCH_END, Qnil);
+      check_still_current (old_cur, "modification-hooks");
     }
 
   if (! NILP (start_marker))
@@ -2878,13 +2894,16 @@ signal_before_change (ptrdiff_t start_int, ptrdiff_t end_int,
    LENDEL is the number of characters of the text before the change.
    (Not the whole buffer; just the part that was changed.)
    LENINS is the number of characters in that part of the text
-   after the change.  */
+   after the change.
+
+   The current buffer won't change across this call.  */
 
 void
 signal_after_change (ptrdiff_t charpos, ptrdiff_t lendel, ptrdiff_t lenins)
 {
   specpdl_ref count = SPECPDL_INDEX ();
   struct rvoe_arg rvoe_arg;
+  struct buffer *old_cur = current_buffer;
   Lisp_Object tmp, save_insert_behind_hooks, save_insert_in_from_hooks;
 
   if (inhibit_modification_hooks)
@@ -2910,7 +2929,12 @@ signal_after_change (ptrdiff_t charpos, ptrdiff_t lendel, ptrdiff_t lenins)
 
       if (!NILP (combine_after_change_list)
 	  && current_buffer != XBUFFER (combine_after_change_buffer))
-	Fcombine_after_change_execute ();
+	{
+	  Fcombine_after_change_execute ();
+	  /* FIXME: Do we need this or is it already enforced
+             by Fcombine_after_change_execute */
+          check_still_current (old_cur, "combine-after-change-execute");
+        }
 
       elt = list3i (charpos - BEG, Z - (charpos - lendel + lenins),
 		    lenins - lendel);
@@ -2928,8 +2952,12 @@ signal_after_change (ptrdiff_t charpos, ptrdiff_t lendel, ptrdiff_t lenins)
   save_insert_in_from_hooks = interval_insert_in_front_hooks;
 
   if (!NILP (combine_after_change_list))
-    Fcombine_after_change_execute ();
-
+    {
+      Fcombine_after_change_execute ();
+      /* FIXME: Do we need this or is it already enforced
+         by Fcombine_after_change_execute */
+      check_still_current (old_cur, "combine-after-change-execute");
+    }
   specbind (Qinhibit_modification_hooks, Qt);
 
   if (!NILP (Vafter_change_functions))
@@ -2944,6 +2972,7 @@ signal_after_change (ptrdiff_t charpos, ptrdiff_t lendel, ptrdiff_t lenins)
       CALLN (Frun_hook_with_args, Qafter_change_functions,
 	     make_fixnum (charpos), make_fixnum (charpos + lenins),
 	     make_fixnum (lendel));
+      check_still_current (old_cur, "after-change-functions");
 
       /* There was no error: unarm the reset_on_error.  */
       rvoe_arg.errorp = 0;
@@ -2953,18 +2982,24 @@ signal_after_change (ptrdiff_t charpos, ptrdiff_t lendel, ptrdiff_t lenins)
   interval_insert_in_front_hooks = save_insert_in_from_hooks;
 
   if (buffer_has_overlays ())
-    report_overlay_modification (make_fixnum (charpos),
-				 make_fixnum (charpos + lenins),
-				 1,
-				 make_fixnum (charpos),
-				 make_fixnum (charpos + lenins),
-				 make_fixnum (lendel));
+    {
+      report_overlay_modification (make_fixnum (charpos),
+				   make_fixnum (charpos + lenins),
+				   1,
+				   make_fixnum (charpos),
+				   make_fixnum (charpos + lenins),
+				   make_fixnum (lendel));
+      check_still_current (old_cur, "after-change-functions");
+    }
 
   /* After an insertion, call the text properties
      insert-behind-hooks or insert-in-front-hooks.  */
   if (lendel == 0)
-    report_interval_modification (make_fixnum (charpos),
-				  make_fixnum (charpos + lenins));
+    {
+      report_interval_modification (make_fixnum (charpos),
+				    make_fixnum (charpos + lenins));
+      check_still_current (old_cur, "insert-(in-front|behind)-hooks");
+    }
 
   unbind_to (count, Qnil);
 }

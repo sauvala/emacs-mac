@@ -370,11 +370,10 @@ TIME should be one of:
   (the acceptable forms are a number of seconds without units
   or some combination of values using units in `timer-duration-words');
 
-- nil, meaning now;
-
 - a number of seconds from now;
 
-- a value from `encode-time';
+- a non-numeric Lisp time value, specifying an absolute time.
+  For example, nil means now.
 
 - or t (with non-nil REPEAT) meaning the next integral multiple
   of REPEAT.  This is handy when you want the function to run at
