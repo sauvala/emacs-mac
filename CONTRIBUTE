@@ -39,9 +39,10 @@ whether this is a real problem.
 
 Until we know the answer, the GNU Project policy is not to include
 LLM-generated code in GNU packages.  This affects Emacs itself and GNU
-ELPA packages.  However, if a package on GNU ELPA already contains
-LLM-generated code, there is no hurry to delete it.  Perhaps we will
-determine that some of that code can remain.
+ELPA packages.  Please do not install such code and don't expect the
+project maintainers to accept it.  However, if a package on GNU ELPA
+already contains LLM-generated code, there is no hurry to delete it.
+Perhaps we will determine that some of that code can remain.
 
 We do however want to know and record where in GNU ELPA and NonGNU ELPA
 packages there is LLM-generated code.  So if you know of some code in

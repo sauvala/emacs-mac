@@ -1948,8 +1948,8 @@ treesit_call_after_change_functions (Lisp_Object parser, Lisp_Object ranges)
 
 /* Parse the buffer.  We don't parse until we have to.  When we have to,
    we call this function to parse and update the tree.  Return the
-   affected ranges (a list of (BEG . END)).  If reparse didn't happen
-   or the affected ranges is empty, return nil.  */
+   affected ranges (a list of (BEG . END)).  If reparse didn't happen or
+   the affected ranges is empty, return nil.  */
 static Lisp_Object
 treesit_ensure_parsed (Lisp_Object parser)
 {
@@ -1968,6 +1968,12 @@ treesit_ensure_parsed (Lisp_Object parser)
     {
       XTS_PARSER (parser)->within_reparse = false;
       return Qnil;
+    }
+
+  if (XTS_PARSER (parser)->used_by_query > 0)
+    {
+      XTS_PARSER (parser)->within_reparse = false;
+      xsignal0 (Qtreesit_reparse_in_query);
     }
 
   TSParser *treesit_parser = XTS_PARSER (parser)->parser;
@@ -2119,7 +2125,11 @@ make_treesit_parser (Lisp_Object buffer, TSParser *parser,
   lisp_parser->deleted = false;
   lisp_parser->need_to_gc_buffer = false;
   lisp_parser->within_reparse = false;
+<<<<<<< HEAD
   lisp_parser->budget_gave_up = false;
+=======
+  lisp_parser->used_by_query = 0;
+>>>>>>> gnu/master
   eassert (lisp_parser->visible_beg <= lisp_parser->visible_end);
 
   if (tracks_linecol)
@@ -2172,7 +2182,6 @@ make_treesit_query (Lisp_Object query, Lisp_Object language)
   lisp_query->language = language;
   lisp_query->source = query;
   lisp_query->query = NULL;
-  lisp_query->cursor = NULL;
   return make_lisp_ptr (lisp_query, Lisp_Vectorlike);
 }
 
@@ -2191,8 +2200,6 @@ treesit_delete_query (struct Lisp_TS_Query *lisp_query)
 {
   if (lisp_query->query)
     ts_query_delete (lisp_query->query);
-  if (lisp_query->cursor)
-    ts_query_cursor_delete (lisp_query->cursor);
 }
 
 /* The following function is called from print.c:print_vectorlike.  */
@@ -2233,16 +2240,6 @@ treesit_compose_query_signal_data (uint32_t error_offset,
 		make_fixnum (error_offset + 1),
 		query_source,
 		build_string ("Debug the query with `treesit-query-validate'"));
-}
-
-/* Ensure QUERY has a non-NULL cursor, and return it.  */
-static TSQueryCursor *
-treesit_ensure_query_cursor (Lisp_Object query)
-{
-  if (!XTS_COMPILED_QUERY (query)->cursor)
-    XTS_COMPILED_QUERY (query)->cursor = ts_query_cursor_new ();
-
-  return XTS_COMPILED_QUERY (query)->cursor;
 }
 
 /* Ensure the QUERY is compiled.  Return the TSQuery.  It could be
@@ -3891,13 +3888,8 @@ treesit_predicate_pred (Lisp_Object args, struct capture_range captures,
   }
   nodes = Fnreverse (nodes);
 
-  ptrdiff_t ts = XTS_PARSER (parser)->timestamp;
   Lisp_Object val = CALLN (Fapply, fn, nodes);
-  if (XTS_PARSER (parser)->timestamp != ts)
-    {
-      *signal_data = list1 (fn);
-      return false;
-    }
+
   return !NILP (val);
 }
 
@@ -4009,25 +4001,19 @@ static Lisp_Object treesit_resolve_node (Lisp_Object obj)
 			 obj);
 }
 
-/* Create and initialize QUERY.  When success, initialize TS_QUERY,
-   CURSOR, and NEED_FREE, and return true; if failed, initialize
-   SIGNAL_SYMBOL and SIGNAL_DATA, and return false.  If NEED_FREE is
-   initialized to true, the TS_QUERY and CURSOR needs to be freed
-   after use; otherwise they shouldn't be freed by hand.
-
-   Basically this function looks at QUERY and check its type, if QUERY
-   is a compiled query, this function takes out its query and cursor;
-   if QUERY is a string or a cons, this function creates a new query
-   and cursor (so they need to be manually freed).
+/* Create and initialize QUERY.  When success, initialize TS_QUERY, and
+   NEED_FREE, and return true; if failed, initialize SIGNAL_SYMBOL and
+   SIGNAL_DATA, and return false.  If NEED_FREE is initialized to true,
+   the TS_QUERY needs to be freed after use; otherwise it shouldn't be
+   freed by caller.
 
    This function assumes QUERY is either a compiled query, a string or
    a cons, the caller should make sure QUERY is valid.
 
-   LANG is the language to use if we need to create the query and
-   cursor.  */
+   LANG is the language to use if we need to create the query.  */
 static bool
 treesit_initialize_query (Lisp_Object query, const TSLanguage *lang,
-			  TSQuery **ts_query, TSQueryCursor **cursor,
+			  TSQuery **ts_query,
 			  bool *need_free, Lisp_Object *signal_symbol,
 			  Lisp_Object *signal_data)
 {
@@ -4035,9 +4021,8 @@ treesit_initialize_query (Lisp_Object query, const TSLanguage *lang,
     {
       *ts_query = treesit_ensure_query_compiled (query, signal_symbol,
 						 signal_data);
-      *cursor = treesit_ensure_query_cursor (query);
-      /* We don't need to free ts_query and cursor because they
-	 are stored in a lisp object, which is tracked by gc.  */
+      /* We don't need to free ts_query because it's stored in a lisp
+	 object, which is tracked by gc.  */
       *need_free = false;
       return (*ts_query != NULL);
     }
@@ -4060,7 +4045,6 @@ treesit_initialize_query (Lisp_Object query, const TSLanguage *lang,
 	}
       else
 	{
-	  *cursor = ts_query_cursor_new ();
 	  *need_free = true;
 	  return true;
 	}
@@ -4069,6 +4053,7 @@ treesit_initialize_query (Lisp_Object query, const TSLanguage *lang,
 
 struct treesit_query_capture_cleanup_data
 {
+  Lisp_Object lisp_parser;
   TSQuery *query;
   TSQueryCursor *cursor;
 };
@@ -4077,8 +4062,11 @@ static void
 treesit_query_capture_cleanup (void *data)
 {
   struct treesit_query_capture_cleanup_data *cleanup = data;
-  ts_query_delete (cleanup->query);
-  ts_query_cursor_delete (cleanup->cursor);
+  XTS_PARSER (cleanup->lisp_parser)->used_by_query--;
+  if (cleanup->query != NULL)
+    ts_query_delete (cleanup->query);
+  if (cleanup->cursor != NULL)
+    ts_query_cursor_delete (cleanup->cursor);
 }
 
 /* Go over a list from START to END (until the element eq to END),
@@ -4165,23 +4153,33 @@ the query.  */)
   if (!NILP (end))
     fixpos_end = treesit_check_position (end, buf);
 
+  /* Lock the parse-tree so an unexpected reparse doesn't free it.  */
+  XTS_PARSER (lisp_parser)->used_by_query++;
+
+  /* Record an unwind protect so we always run cleanup.  */
+  specpdl_ref count = SPECPDL_INDEX ();
+  struct treesit_query_capture_cleanup_data cleanup
+    = { lisp_parser, NULL, NULL };
+  record_unwind_protect_ptr (treesit_query_capture_cleanup, &cleanup);
+
   /* Initialize query objects.  At the end of this block, we should
      have a working TSQuery and a TSQueryCursor.  */
   TSQuery *treesit_query;
-  TSQueryCursor *cursor;
-  bool needs_to_free_query_and_cursor;
+  bool needs_to_free_query;
   Lisp_Object signal_symbol;
   Lisp_Object signal_data;
-  if (!treesit_initialize_query (query, lang, &treesit_query, &cursor,
-				 &needs_to_free_query_and_cursor,
+  if (!treesit_initialize_query (query, lang, &treesit_query,
+				 &needs_to_free_query,
 				 &signal_symbol, &signal_data))
     xsignal (signal_symbol, signal_data);
 
-  specpdl_ref count = SPECPDL_INDEX ();
-  struct treesit_query_capture_cleanup_data cleanup
-    = { treesit_query, cursor };
-  if (needs_to_free_query_and_cursor)
-    record_unwind_protect_ptr (treesit_query_capture_cleanup, &cleanup);
+  TSQueryCursor *cursor = ts_query_cursor_new ();
+  cleanup.cursor = cursor;
+  if (needs_to_free_query)
+    cleanup.query = treesit_query;
+
+  record_unwind_current_buffer ();
+  set_buffer_internal (buf);
 
   /* Set query range.  */
   if (!NILP (beg) && !NILP (end))
@@ -4206,8 +4204,8 @@ the query.  */)
     }
   else
     {
-      /* If range is unbounded, set it explicitly, in case the cursor is
-         reused and carries the range from last call.  */
+      /* If range is unbounded, set it explicitly, previously necessary
+         because we reuse cursor, but kept for good measure.  */
       ts_query_cursor_set_byte_range (cursor, 0, UINT32_MAX);
     }
 
@@ -4229,9 +4227,6 @@ the query.  */)
   Lisp_Object prev_result = result;
   Lisp_Object predicates_table = make_vector (patterns_count, Qt);
   Lisp_Object predicate_signal_data = Qnil;
-
-  record_unwind_current_buffer ();
-  set_buffer_internal (buf);
 
   while (ts_query_cursor_next_match (cursor, &match))
     {
@@ -5413,6 +5408,7 @@ syms_of_treesit (void)
   DEFSYM (Qtreesit_pattern_expand, "treesit-pattern-expand");
   DEFSYM (Qtreesit_invalid_predicate, "treesit-invalid-predicate");
   DEFSYM (Qtreesit_predicate_not_found, "treesit-predicate-not-found");
+  DEFSYM (Qtreesit_reparse_in_query, "treesit-reparse-in-query");
 
   DEFSYM (Qtreesit_thing_symbol, "treesit-thing-symbol");
 
@@ -5454,6 +5450,9 @@ syms_of_treesit (void)
   define_error (Qtreesit_invalid_predicate,
 		"Invalid predicate, see `treesit-thing-settings' "
 		"for valid forms for a predicate",
+		Qtreesit_error);
+  define_error (Qtreesit_reparse_in_query,
+		"Reparse called within a treesit-query-capture",
 		Qtreesit_error);
 
   DEFVAR_LISP ("treesit-load-name-override-list",
