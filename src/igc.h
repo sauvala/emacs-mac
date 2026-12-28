@@ -171,6 +171,13 @@ void * w32_add_non_lisp_thread (void *);
 void w32_remove_non_lisp_thread (void *);
 #endif
 
+#ifdef HAVE_MACGUI
+/* For the mac port, see "Roots of the mac port" in igc.c.  */
+bool igc_mac_add_gui_thread (void *stack_base);
+void *igc_mac_create_root (void *start, size_t nbytes);
+void igc_mac_destroy_root (void *root);
+#endif
+
 void igc_init_symbol_gc_header (struct Lisp_Symbol *);
 void igc_init_subr_gc_header (struct Lisp_Subr *);
 void igc_init_thread_gc_header (struct thread_state *);

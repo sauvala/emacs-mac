@@ -3965,6 +3965,67 @@ w32_remove_non_lisp_thread (void *info)
 
 #endif
 
+#ifdef HAVE_MACGUI
+
+/* Roots of the mac port.
+
+   The mac port runs AppKit on a thread of its own, which is not a Lisp
+   thread but reads and allocates Lisp objects while it has access to
+   Lisp.  It also keeps references to Lisp objects in Objective-C
+   objects and blocks, which are malloc'ed.
+
+   The GUI thread creates and destroys such roots without holding the
+   global lock, so they must not be in gc->roots, which nothing
+   protects.  MPS itself serializes these calls.  */
+
+/* Register the calling thread, whose stack starts at STACK_BASE.
+   Return false if there is no arena yet.  The thread is never
+   deregistered.  It has no allocation points: with access to Lisp, it
+   uses those of current_thread, which is then not running.  */
+
+bool
+igc_mac_add_gui_thread (void *stack_base)
+{
+  if (global_igc == NULL)
+    return false;
+
+  mps_thr_t thr;
+  mps_res_t res = mps_thread_reg (&thr, global_igc->arena);
+  IGC_CHECK_RES (res);
+  mps_root_t root;
+  res = mps_root_create_thread_scanned (&root, global_igc->arena,
+					mps_rank_ambig (), 0, thr,
+					scan_ambig, 0, stack_base);
+  IGC_CHECK_RES (res);
+  return true;
+}
+
+/* Make the NBYTES bytes at START an ambiguous root, so that the Lisp
+   objects that they refer to are neither freed nor moved.  Return a
+   handle for igc_mac_destroy_root.  Any thread may call this.  */
+
+void *
+igc_mac_create_root (void *start, size_t nbytes)
+{
+  igc_assert (global_igc != NULL);
+  igc_assert ((uintptr_t) start % sizeof (mps_word_t) == 0);
+  mps_root_t root;
+  char *end = (char *) start + nbytes / sizeof (mps_word_t) * sizeof (mps_word_t);
+  mps_res_t res
+    = mps_root_create_area (&root, global_igc->arena, mps_rank_ambig (), 0,
+			    start, end, scan_ambig, NULL);
+  IGC_CHECK_RES (res);
+  return root;
+}
+
+void
+igc_mac_destroy_root (void *root)
+{
+  mps_root_destroy (root);
+}
+
+#endif /* HAVE_MACGUI */
+
 static void
 _release_arena (void)
 {
