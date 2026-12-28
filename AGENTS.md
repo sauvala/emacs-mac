@@ -221,8 +221,8 @@ not replace live GUI scrolling or redisplay testing.  The scripts use `cc`
 - `HAVE_MACGUI`: mac GUI code (set by configure).  Use this one by default.
 - `DARWIN_OS`: any macOS/Darwin build, GUI or not (set by `configure.ac`).
 - `USE_ROPE`: rope buffers (`--with-rope`).
-- `HAVE_MPS`: the incremental collector (`--with-mps`, off by default, not for
-  the mac port).  It moves objects: never keep a raw pointer to one in static or
+- `HAVE_MPS`: the incremental collector (`--with-mps`, off by default,
+  experimental in the mac port).  It moves objects: never keep a raw pointer to one in static or
   malloc'ed memory without a root.
 
 Other platforms use `HAVE_NS`, `HAVE_X11`, `HAVE_NTGUI` and `HAVE_ANDROID`.

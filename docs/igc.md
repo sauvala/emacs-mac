@@ -9,13 +9,12 @@ upstream introduction.
 
 | Target | Configure options |
 |---|---|
-| Mac port | not possible yet; configure stops with an error |
+| Mac port (experimental) | `--with-mps=yes --with-metal-rendering` |
 | macOS GUI | `--without-mac --with-ns --with-mps=yes` (the NS port) |
 | Terminal | `--with-mps=yes`, and on macOS `--without-mac --without-ns` |
 
 `(featurep 'mps)` tells which collector runs.  `--with-rope` and
-`--with-tree-sitter` work with it.  `--with-metal-rendering` belongs to the
-mac port.
+`--with-tree-sitter` work with it.
 
     CC=clang CFLAGS="-O2 -mcpu=native" ./configure --without-mac --with-ns \
       --with-mps=yes --with-rope --with-tree-sitter
@@ -36,7 +35,8 @@ Keep this list current; these are the lines to re-apply after a merge.
 | Place | Change |
 |---|---|
 | `autogen.sh` | placeholder `mps/aclocal.m4`, so that building needs no automake |
-| `configure.ac` | rejects `--with-mps` with the mac port |
+| `configure.ac` | with the mac port, `--with-mps` requires `--with-metal-rendering` |
+| `igc.c`: `igc_mac_*` | GUI thread and roots of the mac port, see below |
 | `buffer.c`: `overlays-at`, `overlays-in` | vector on the stack, instead of a GC root made and destroyed on each call |
 | `igc.c`: `make_pool_with_class` | 64 kB segments (`IGC_AMC_SEGMENT_SIZE`) instead of 8 kB |
 | `igc.c`: `make_arena` | default generation of 64 MB instead of 16 MB |
@@ -100,16 +100,35 @@ large-heap case had pauses of 1.3 to 2.5 s.
 The weekly sync of GNU master can conflict in lines that igc3 also changed.
 Keep the `HAVE_MPS` side.
 
-## What the mac port needs
+## The mac port
 
 The collector moves objects, and frees those it cannot reach from a known
-root.  The mac port must first:
+root.  An *ambiguous* root pins what it refers to, so the mac port registers
+its references that way and keeps using plain pointers.  This is experimental:
+a reference that was missed shows up as a rare crash.
 
-- register the GUI thread with MPS, as it runs Lisp code and reads Lisp data;
-- make roots for Lisp references in Objective-C objects and in malloc'ed
-  memory: `emacsFrame` and `emacsHelpFrame` in views and controllers,
-  `EmacsWeakLispObject`, the frame pointers in `struct mac_display_info`, and
-  menu and accessibility snapshots;
-- keep references captured by blocks and by GCD and Core Foundation callbacks
-  alive, and pin or fix them;
-- handle the memory-protection faults of MPS on both threads.
+| Reference | How igc knows it |
+|---|---|
+| Stack of the GUI thread | `igc_mac_add_gui_thread`, at the first request |
+| Instance variables of `EmacsController`, `EmacsFrameController`, `EmacsMainView`, `EmacsScroller`, `EmacsWeakLispObject` | `mac_gc_protect_object`: a root that dies with the object |
+| Lisp captured by a queued block | `mac_loop_copy_block` |
+| Queued input event | `EmacsLoopInputEvent` |
+| `__block` variable of a `mac_within_gui` block | the block is not copied, so the variable stays on the stack |
+| `one_mac_display_info`, focus and drag-and-drop frames | `MAC_GC_PROTECT_STATIC` |
+
+Rules for new code:
+
+- An Objective-C object with a Lisp object or a `struct frame`, `window` or
+  `scroll_bar` pointer in it calls `mac_gc_protect_object (self)` first.
+- Queue blocks with `mac_loop_copy_block`, not `[block copy]`.  It does not see
+  what blocks inside the block captured.
+- Do not touch Lisp data in a GCD worker thread or in a completion handler that
+  runs on one.  Such threads are not registered with MPS, so a read of a
+  protected page crashes.  The Core Graphics renderer does this, hence
+  `--with-mps` requires `--with-metal-rendering`.
+
+A collection step can make the GUI thread wait, both because MPS suspends it
+and because it may need the lock of the arena.
+
+Test with `test/manual/igc-bench/mac-stress.el` and
+`test/manual/mac-app-loop/run-scenarios.sh`.

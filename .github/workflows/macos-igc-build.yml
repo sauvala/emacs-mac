@@ -1,6 +1,6 @@
 name: macOS igc build
 
-# Build the NS port with the incremental garbage collector (see
+# Build the NS port and the mac port with the incremental collector (see
 # docs/igc.md) and run tests on it.  This is separate from macos-build.yml,
 # which gates the weekly GNU sync: a problem with igc should not block that.
 
@@ -19,10 +19,18 @@ permissions:
 
 jobs:
   build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - gui: ns
+            options: --without-mac --with-ns
+          - gui: mac
+            options: --with-metal-rendering
     runs-on: macos-latest
     timeout-minutes: 90
     concurrency:
-      group: macos-igc-build-${{ github.ref }}
+      group: macos-igc-build-${{ matrix.gui }}-${{ github.ref }}
       cancel-in-progress: true
     steps:
       - name: Checkout
@@ -36,7 +44,7 @@ jobs:
       - name: Configure
         run: |
           ./autogen.sh
-          CC=clang CFLAGS="-O2 -g" ./configure --without-mac --with-ns \
+          CC=clang CFLAGS="-O2 -g" ./configure ${{ matrix.options }} \
             --with-mps=yes --with-rope --with-tree-sitter
 
       - name: Build
@@ -47,7 +55,7 @@ jobs:
           src/emacs -Q --batch --eval '
             (progn
               (princ (format "%s\n" (emacs-version)))
-              (unless (and (featurep (quote mps)) (featurep (quote ns)))
+              (unless (and (featurep (quote mps)) (featurep (quote ${{ matrix.gui }})))
                 (kill-emacs 1)))'
 
       - name: Tests
@@ -58,6 +66,7 @@ jobs:
 
       # The best generation size may differ from Linux; see docs/igc.md.
       - name: Benchmark
+        if: matrix.gui == 'ns'
         run: |
           cd test/manual/igc-bench
           for round in 1 2; do

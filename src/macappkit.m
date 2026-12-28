@@ -38,6 +38,10 @@ along with GNU Emacs Mac port.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "menu.h"
 #include "atimer.h"
 #include "regex-emacs.h"
+#ifdef HAVE_MPS
+# include "igc.h"
+# include <malloc/malloc.h>
+#endif
 
 #import "macappkit.h"
 #import <objc/runtime.h>
@@ -133,6 +137,8 @@ static bool mac_trace_loop_p;
 	fprintf (stderr, __VA_ARGS__);					\
       }									\
   } while (false)
+
+static void mac_gc_protect_object (id);
 
 /* Kinds of Lisp access of the GUI thread.  */
 enum
@@ -236,6 +242,8 @@ static int mac_loop_dispatch_depth;
 /* Holds a quit event met while the GUI thread handles events outside
    read_socket; forwarded to the Lisp thread afterwards.  */
 static struct input_event mac_loop_gui_hold_quit;
+static struct frame *global_focus_view_frame, *saved_focus_view_frame;
+static struct frame *mac_dnd_return_frame_object;
 static struct input_event *mac_loop_lisp_hold_quit;
 static int mac_loop_request_depth;
 static bool mac_loop_test_recording_p;
@@ -662,6 +670,63 @@ mac_within_app (void (^block) (void))
     mac_within_gui (block);
   else
     block ();
+}
+
+#ifdef HAVE_MPS
+
+/* Associated with an object whose memory is a root of igc, to destroy
+   the root when the object is deallocated.  */
+
+@interface EmacsGCRoot : NSObject
+{
+@public
+  void *root;
+}
+@end
+
+@implementation EmacsGCRoot
+
+- (void)dealloc
+{
+  igc_mac_destroy_root (root);
+#if !USE_ARC
+  [super dealloc];
+#endif
+}
+
+@end
+
+/* Make the static variable VAR a root of igc.  */
+#define MAC_GC_PROTECT_STATIC(var)			\
+  ((void) igc_mac_create_root (&(var), sizeof (var)))
+
+#endif /* HAVE_MPS */
+
+/* Protect the Lisp objects that OBJECT refers to directly, from its
+   instance variables or the variables captured by it if it is a block,
+   for the lifetime of OBJECT.  Nothing to do without igc, where those
+   that need protection are reachable otherwise.  Any thread may call
+   this.  */
+
+static void
+mac_gc_protect_object (id object)
+{
+#ifdef HAVE_MPS
+  static const char key;
+  void *start = (__bridge void *) object;
+  /* Zero for a block that captures nothing.  */
+  size_t size = malloc_size (start);
+
+  if (size == 0)
+    return;
+
+  EmacsGCRoot *holder = [[EmacsGCRoot alloc] init];
+
+  holder->root = igc_mac_create_root (start, size);
+  objc_setAssociatedObject (object, &key, holder,
+			    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  MRC_RELEASE (holder);
+#endif
 }
 
 @implementation NSScreen (Emacs)
@@ -2180,6 +2245,15 @@ install_application_handler (void)
   mac_within_gui (^{
       [EmacsApplication sharedApplication];
       emacsController = [[EmacsController alloc] init];
+#ifdef HAVE_MPS
+      MAC_GC_PROTECT_STATIC (one_mac_display_info);
+      MAC_GC_PROTECT_STATIC (mac_loop_gui_hold_quit);
+      MAC_GC_PROTECT_STATIC (global_focus_view_frame);
+      MAC_GC_PROTECT_STATIC (saved_focus_view_frame);
+      MAC_GC_PROTECT_STATIC (mac_dnd_return_frame_object);
+#endif
+      /* For emacsHelpFrame.  */
+      mac_gc_protect_object (emacsController);
       [NSApp setDelegate:emacsController];
 
       /* `main' runs the application after this request, which
@@ -2533,6 +2607,7 @@ mac_with_suppressed_transparent_titlebar( NSWindow* window, BOOL assumeTranspare
   if (self == nil)
     return nil;
 
+  mac_gc_protect_object (self);
   emacsFrame = f;
 
   [self setupEmacsView];
@@ -6937,6 +7012,9 @@ static BOOL emacsViewUpdateLayerDisabled;
   if (self == nil)
     return nil;
 
+  /* For inputEvent.  */
+  mac_gc_protect_object (self);
+
   trackingAreaForCursor = [[NSTrackingArea alloc]
 			    initWithRect:NSZeroRect
 				 options:(NSTrackingCursorUpdate
@@ -9470,6 +9548,8 @@ static BOOL NonmodalScrollerPagingBehavior;
 
 - (void)setEmacsScrollBar:(struct scroll_bar *)bar
 {
+  /* This also protects inputEvent.  */
+  mac_gc_protect_object (self);
   emacsScrollBar = bar;
 }
 
@@ -11711,6 +11791,9 @@ static NSString *localizedMenuTitleForEdit, *localizedMenuTitleForHelp, *localiz
 
 @end				// EmacsMenu
 
+/* Below, Emacs Lisp objects are "weak" only without igc, which cannot
+   update the reference when it moves the object.  */
+
 @implementation EmacsWeakLispObject
 
 - (instancetype)initWithLispObject:(Lisp_Object)anObject
@@ -11719,6 +11802,7 @@ static NSString *localizedMenuTitleForEdit, *localizedMenuTitleForHelp, *localiz
   if (self == nil)
     return nil;
 
+  mac_gc_protect_object (self);
   object = anObject;
 
   return self;
@@ -17886,6 +17970,45 @@ mac_select (int nfds, fd_set *rfds, fd_set *wfds, fd_set *efds,
 
 @end
 
+/* An input event for the Lisp thread.  */
+
+@interface EmacsLoopInputEvent : NSObject
+{
+@public
+  struct input_event event;
+}
+- (instancetype)initWithEvent:(const struct input_event *)anEvent;
+@end
+
+@implementation EmacsLoopInputEvent
+
+- (instancetype)initWithEvent:(const struct input_event *)anEvent
+{
+  self = [self init];
+  if (self == nil)
+    return nil;
+
+  mac_gc_protect_object (self);
+  event = *anEvent;
+
+  return self;
+}
+
+@end
+
+/* Return an autoreleased copy of BLOCK that protects the Lisp objects
+   captured by BLOCK, but not those captured by blocks inside it.  */
+
+static id
+mac_loop_copy_block (void (^block) (void))
+{
+  id copy = MRC_AUTORELEASE ([block copy]);
+
+  mac_gc_protect_object (copy);
+
+  return copy;
+}
+
 /* Guards the three queues below.  */
 static pthread_mutex_t mac_loop_mutex = PTHREAD_MUTEX_INITIALIZER;
 
@@ -17895,8 +18018,8 @@ static NSMutableArray *mac_loop_requests;
 /* Synchronous GUI-to-Lisp blocks for the parked Lisp thread.  */
 static NSMutableArray *mac_loop_inner_lisp_blocks;
 
-/* Asynchronous GUI-to-Lisp items, in order: NSData holding a struct
-   input_event, or a block.  */
+/* Asynchronous GUI-to-Lisp items, in order: EmacsLoopInputEvent, or a
+   block.  */
 static NSMutableArray *mac_loop_lisp_items;
 
 static dispatch_semaphore_t mac_loop_gui_semaphore, mac_loop_lisp_semaphore;
@@ -18035,6 +18158,15 @@ mac_loop_run_requests (void)
 {
   eassert (pthread_main_np ());
 
+#ifdef HAVE_MPS
+  /* The GUI thread touches Lisp objects only after the first request,
+     so this is early enough to make its stack a root.  */
+  static bool registered_p;
+  if (!registered_p)
+    registered_p
+      = igc_mac_add_gui_thread (pthread_get_stackaddr_np (pthread_self ()));
+#endif
+
   while (true)
     {
       EmacsGUIRequest *request = mac_loop_pop (mac_loop_requests);
@@ -18094,7 +18226,14 @@ mac_loop_within_gui (void (^block) (void))
 
   EmacsGUIRequest *request = [[EmacsGUIRequest alloc] init];
 
+#ifdef HAVE_MPS
+  /* Do not copy BLOCK, which would move its __block variables from the
+     stack, where igc sees them, to the heap.  BLOCK outlives REQUEST,
+     because this function waits.  */
+  request->block = block;
+#else
   request->block = [block copy];
+#endif
   mac_loop_push (mac_loop_requests, request);
   dispatch_semaphore_signal (mac_loop_gui_semaphore);
   mac_loop_signal_source (mac_loop_request_source);
@@ -18112,6 +18251,9 @@ mac_loop_within_gui (void (^block) (void))
 
   for (void (^deferred) (void) in request->deferredLispBlocks)
     deferred ();
+#ifdef HAVE_MPS
+  request->block = nil;
+#endif
   MRC_RELEASE (request);
 }
 
@@ -18182,7 +18324,7 @@ mac_loop_defer_to_request (void (^block) (void))
     mac_loop_current_request->deferredLispBlocks =
       [[NSMutableArray alloc] initWithCapacity:1];
   [mac_loop_current_request->deferredLispBlocks
-      addObject:MRC_AUTORELEASE ([block copy])];
+      addObject:mac_loop_copy_block (block)];
 
   return true;
 }
@@ -18203,7 +18345,7 @@ mac_loop_queue_lisp_block (void (^block) (void))
 {
   __atomic_add_fetch (&mac_loop_stats[MAC_LOOP_STAT_LISP_ITEMS], 1,
 		      __ATOMIC_RELAXED);
-  mac_loop_push (mac_loop_lisp_items, MRC_AUTORELEASE ([block copy]));
+  mac_loop_push (mac_loop_lisp_items, mac_loop_copy_block (block));
   mac_loop_wake_lisp ();
 }
 
@@ -18213,7 +18355,8 @@ mac_loop_queue_input_event (const struct input_event *event)
   __atomic_add_fetch (&mac_loop_stats[MAC_LOOP_STAT_LISP_ITEMS], 1,
 		      __ATOMIC_RELAXED);
   mac_loop_push (mac_loop_lisp_items,
-		 [NSData dataWithBytes:event length:(sizeof *event)]);
+		 MRC_AUTORELEASE ([[EmacsLoopInputEvent alloc]
+				    initWithEvent:event]));
   mac_loop_wake_lisp ();
 }
 
@@ -18266,11 +18409,10 @@ mac_loop_drain_lisp_items (struct input_event *hold_quit)
 
       if (item == nil)
 	more = false;
-      else if ([item isKindOfClass:NSData.class])
+      else if ([item isKindOfClass:EmacsLoopInputEvent.class])
 	{
-	  struct input_event event;
+	  struct input_event event = ((EmacsLoopInputEvent *) item)->event;
 
-	  memcpy (&event, [item bytes], sizeof event);
 	  if (mac_loop_event_target_live_p (&event))
 	    {
 	      kbd_buffer_store_event_hold (&event, hold_quit);
@@ -18793,12 +18935,12 @@ mac_loop_with_access_now_or_later_coalesced (id owner, const char *key,
 
 	  callback->owner = owner;
 	  callback->key = key;
-	  callback->block = [block copy];
+	  callback->block = MRC_RETAIN (mac_loop_copy_block (block));
 	  [mac_loop_deferred_events addObject:callback];
 	  MRC_RELEASE (callback);
 	}
       else
-	[mac_loop_deferred_events addObject:MRC_AUTORELEASE ([block copy])];
+	[mac_loop_deferred_events addObject:mac_loop_copy_block (block)];
       mac_loop_stats[MAC_LOOP_STAT_DEFERRED_CALLBACKS]++;
       __atomic_store_n (&mac_loop_deferred_count,
 			mac_loop_deferred_events.count, __ATOMIC_RELEASE);

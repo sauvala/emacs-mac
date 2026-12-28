@@ -5563,11 +5563,10 @@ IGCOBJ=
 MPS_CFLAGS=
 MPS_CONFIG=
 if test "${with_mps}" != "no"; then
-  dnl Fork-local: the mac port keeps references to Lisp objects where
-  dnl the collector does not see them.
-  if test "${HAVE_MACGUI}" = yes; then
-    AC_MSG_ERROR([--with-mps does not support the mac port yet.
-Use '--without-mac --with-ns' for a GUI; see docs/igc.md.])
+  dnl Fork-local: the Core Graphics renderer of the mac port reads frames
+  dnl in GCD worker threads, which are not registered with MPS.
+  if test "${HAVE_MACGUI}" = yes && test "${with_metal_rendering}" != yes; then
+    AC_MSG_ERROR([In the mac port, --with-mps requires --with-metal-rendering.])
   fi
   HAVE_MPS=yes
   IGCOBJ="igc.o"
